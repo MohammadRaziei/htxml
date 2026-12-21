@@ -1,6 +1,7 @@
 #include "htxml/parser.h"
 
 #include "entities.h"
+#include "foreign.h"
 #include "html_rules.h"
 #include "namespaces.h"
 #include "scanner.h"
@@ -74,6 +75,16 @@ private:
         m_out.text(decode(m_in.input.substr(start, m_in.pos - start)));
     }
 
+    bool in_foreign() const noexcept { return !m_stack.empty() && m_stack.back().node.space != ns::html; }
+    const element* current() const noexcept { return m_stack.empty() ? nullptr : &m_stack.back().node; }
+
+    // Leaves SVG/MathML content: close up to the nearest HTML element or integration point.
+    void break_out(std::size_t at)
+    {
+        while(in_foreign() && !detail::is_integration_point(m_stack.back().node))
+            close(at, at);
+    }
+
     std::string_view rest_until(std::string_view end)
     {
         std::string_view body;
@@ -89,6 +100,8 @@ private:
         const auto begin = m_in.pos;
         if(m_in.consume("<!--")) {
             m_out.comment(rest_until("-->"));
+        } else if(in_foreign() && m_in.consume("<![CDATA[")) {
+            m_out.cdata(detail::normalize_newlines(rest_until("]]>")));
         } else if(m_in.consume("<!")) {
             const auto body = rest_until(">");
             if(detail::to_lower(body.substr(0, 7)) == "doctype")
@@ -222,8 +235,19 @@ private:
         bool self_closing = false;
         if(!attributes(node.attributes, self_closing))
             return;  // a tag cut off by the end of the input is dropped
-        node.space = ns::html;
+        node.space = detail::child_namespace(current(), node.name);
+        if(node.space != ns::html && in_foreign() && detail::breaks_out(node.name, node.attributes)
+           && !detail::is_integration_point(*current())) {
+            break_out(begin);
+            node.space = detail::child_namespace(current(), node.name);
+        }
         node.namespace_uri = detail::uri_of(node.space);
+
+        if(node.space != ns::html) {
+            detail::fix_foreign_case(node);
+            open(std::move(node), begin, self_closing);  // "/>" counts here, not in HTML
+            return;
+        }
         implied_end_tags(node.name, begin);
         const std::string name = node.name;
         const bool is_void = detail::is_void_element(name);
@@ -278,6 +302,8 @@ private:
     {
         const auto name = read_tag_name();
         rest_until(">");
+        if(in_foreign() && (name == "br" || name == "p"))
+            break_out(begin);
         for(std::size_t i = m_stack.size(); i-- > 0;) {
             if(detail::to_lower(m_stack[i].node.name) == name) {
                 while(m_stack.size() > i + 1)
@@ -285,6 +311,16 @@ private:
                 close(begin, m_in.pos);
                 return;
             }
+            // HTML inside foreignObject cannot close an element outside it.
+            if(detail::is_integration_point(m_stack[i].node))
+                break;
+        }
+        if(name == "br" || name == "p") {  // browsers turn </br> into <br> and a lone </p> into <p></p>
+            element node;
+            node.name = name;
+            node.space = ns::html;
+            node.namespace_uri = detail::html_uri;
+            open(std::move(node), begin, true);
         }
     }
 

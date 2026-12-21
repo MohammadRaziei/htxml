@@ -20,6 +20,18 @@ int main()
              std::string("h:script[\"a<b></scripts>\"]h:title[\"&<i>\"]"));
     CHECK_EQ(html("a < b </x> &nbsp;"), std::string("\"a < b \"\" \xc2\xa0\""));
     CHECK_EQ(html("<a href='x"), std::string(""));
+    // html > svg > foreignObject > html > math > mtext > html, and back out again
+    CHECK_EQ(html("<div><svg viewbox=x><foreignobject><p><math><mtext><b>1</b></mtext><mi/></math></p>"
+                  "</foreignobject><rect/></svg>after</div>"),
+             std::string("h:div[s:svg{viewBox=x;}[s:foreignObject[h:p[m:math[m:mtext[h:b[\"1\"]]m:mi[]]]]s:rect[]]\"after\"]"));
+    CHECK_EQ(html("<svg><g><p>out</p></svg>"), std::string("s:svg[s:g[]]h:p[\"out\"]"));
+    CHECK_EQ(html("<svg><foreignObject><div></span></svg></div>t</foreignObject></svg>"),
+             std::string("s:svg[s:foreignObject[h:div[]\"t\"]]"));
+    CHECK_EQ(html("<svg><style><![CDATA[a<b]]></style><a/></svg><div/>x"),
+             std::string("s:svg[s:style[\"a<b\"]s:a[]]h:div[\"x\"]"));
+    CHECK_EQ(html("<math><annotation-xml encoding='text/HTML'><div></div></annotation-xml></math>"),
+             std::string("m:math[m:annotation-xml{encoding=text/HTML;}[h:div[]]]"));
+
     htxml::html_options shallow;
     shallow.max_depth = 1;
     dump d;

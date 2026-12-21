@@ -23,7 +23,8 @@ struct html_options {
 };
 
 /// Parses UTF-8 HTML. Never fails on bad markup, only on max_depth.
-/// A practical subset of the HTML tree rules: void and raw-text elements and implied end tags.
+/// A practical subset of the HTML tree rules: void and raw-text elements, implied end tags, and
+/// SVG/MathML content with the integration points that switch back to HTML, to any depth.
 /// It does not add <html>/<head>/<body>, move content out of tables or rebuild misnested formatting.
 parse_result parse_html(std::string_view input, handler& out, const html_options& options = {});
 
