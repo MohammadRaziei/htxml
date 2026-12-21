@@ -1,0 +1,13 @@
+function(htxml_test name)
+    add_executable(test_${name} test_${name}.cpp)
+    target_link_libraries(test_${name} PRIVATE htxml::htxml)
+    target_include_directories(test_${name} PRIVATE ${PROJECT_SOURCE_DIR}/src)
+    if(MSVC)
+        target_compile_options(test_${name} PRIVATE /W4)
+    else()
+        target_compile_options(test_${name} PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+    add_test(NAME ${name} COMMAND test_${name})
+endfunction()
+
+htxml_test(scanner)
