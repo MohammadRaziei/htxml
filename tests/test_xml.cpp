@@ -8,6 +8,15 @@ static std::string xml(std::string_view in)
     return r ? d.out : "error: " + r.error.message;
 }
 
+static std::string lax(std::string_view in)
+{
+    dump d;
+    htxml::xml_options o;
+    o.lenient = true;
+    const auto r = htxml::parse_xml(in, d, o);
+    return r ? d.out : "error: " + r.error.message;
+}
+
 struct ranges : htxml::handler {
     std::string_view in;
     std::string inner;
@@ -31,6 +40,12 @@ int main()
     for(const char* bad : {"", "<a>", "<a></b>", "<a/><b/>", "x<a/>", "<a x='1' x='2'/>", "<a x=1/>", "<a x='<'/>",
                            "<a>&nbsp;</a>", "<p:a/>", "<a p:k='1'/>", "<!-- ", "<a x='1'y='2'/>"})
         CHECK(xml(bad).compare(0, 6, "error:") == 0);
+
+    CHECK_EQ(lax("<svg><foreignObject><div>a<br>b&nbsp;&zz;<img src=x.png></div></foreignObject><text>a < b</text></svg>"),
+             std::string("s:svg[s:foreignObject[h:div[\"a\"h:br[]\"b\xc2\xa0&zz;\"h:img{src=x.png;}[]]]s:text[\"a \"\"< b\"]]"));
+    CHECK_EQ(lax("<svg><g><rect a a='2'></g></x></svg>"), std::string("s:svg[s:g[s:rect{a=;}[]]]"));
+    CHECK_EQ(lax("<rss><link>u</link></rss>"), std::string("rss[link[\"u\"]]"));
+    CHECK_EQ(lax("<a><b>"), std::string("a[b[]]"));
 
     dump d;
     const auto r = htxml::parse_xml("<a>\n  </b>", d);

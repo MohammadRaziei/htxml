@@ -1,6 +1,7 @@
 #include "htxml/parser.h"
 
 #include "entities.h"
+#include "html_rules.h"
 #include "namespaces.h"
 #include "scanner.h"
 
@@ -33,6 +34,9 @@ public:
             if(!ok)
                 return m_result;
         }
+        if(m_options.lenient)
+            while(!m_stack.empty())
+                close(m_in.pos, m_in.pos);
         if(!m_stack.empty())
             fail("unclosed element <" + m_stack.back().node.name + ">");
         else if(!m_has_root)
@@ -51,7 +55,8 @@ private:
     bool decode(std::string_view raw, std::size_t raw_offset, std::string& out)
     {
         std::size_t at = 0;
-        if(detail::decode_entities(raw, detail::entity_set::xml, true, out, at))
+        const auto set = m_options.lenient ? detail::entity_set::html : detail::entity_set::xml;
+        if(detail::decode_entities(raw, set, !m_options.lenient, out, at))
             return true;
         return fail_at(raw_offset + at, "unknown or malformed entity");
     }
@@ -59,12 +64,14 @@ private:
     bool text()
     {
         const auto start = m_in.pos;
-        auto end = m_in.input.find('<', start);
+        auto end = m_in.input.find('<', start + (m_in.peek() == '<' ? 1 : 0));
         if(end == std::string_view::npos)
             end = m_in.input.size();
         const auto raw = m_in.input.substr(start, end - start);
         m_in.pos = end;
         if(m_stack.empty()) {
+            if(m_options.lenient)
+                return true;
             for(char c : raw)
                 if(!detail::is_space(c))
                     return fail_at(start, "text outside the root element");
@@ -101,6 +108,8 @@ private:
             return processing_instruction();
         if(m_in.consume("</"))
             return end_tag();
+        if(m_options.lenient && !detail::is_name_start(m_in.peek(1)))
+            return text();  // "a < b"
         return start_tag();
     }
 
@@ -149,26 +158,43 @@ private:
             const bool spaced = m_in.skip_space();
             if(m_in.done() || m_in.peek() == '>' || m_in.peek() == '/')
                 return true;
-            if(!spaced)
+            if(!spaced && !m_options.lenient)
                 return fail("expected whitespace before an attribute");
             const auto name = m_in.read_name();
-            if(name.empty())
-                return fail("expected an attribute name");
-            if(!seen.insert(name).second)
+            if(name.empty()) {
+                if(!m_options.lenient)
+                    return fail("expected an attribute name");
+                ++m_in.pos;  // skip the junk byte
+                continue;
+            }
+            const bool repeated = !seen.insert(name).second;
+            if(repeated && !m_options.lenient)
                 return fail("duplicate attribute " + std::string(name));
             m_in.skip_space();
-            if(!m_in.consume("="))
-                return fail("expected '=' after " + std::string(name));
+            if(!m_in.consume("=")) {
+                if(!m_options.lenient)
+                    return fail("expected '=' after " + std::string(name));
+                if(!repeated)
+                    node.attributes.push_back({std::string(name), std::string()});
+                continue;
+            }
             m_in.skip_space();
             const char quote = m_in.peek();
-            if(quote != '"' && quote != '\'')
+            const bool quoted = quote == '"' || quote == '\'';
+            if(!quoted && !m_options.lenient)
                 return fail("expected a quoted value");
-            ++m_in.pos;
+            if(quoted)
+                ++m_in.pos;
             const auto start = m_in.pos;
             std::string_view raw;
-            if(!m_in.read_until(std::string_view(&quote, 1), raw))
+            if(!quoted) {
+                while(!m_in.done() && !detail::is_space(m_in.peek()) && m_in.peek() != '>' && !m_in.starts_with("/>"))
+                    ++m_in.pos;
+                raw = m_in.input.substr(start, m_in.pos - start);
+            } else if(!m_in.read_until(std::string_view(&quote, 1), raw)) {
                 return fail("unterminated attribute value");
-            if(const auto lt = raw.find('<'); lt != std::string_view::npos)
+            }
+            if(const auto lt = raw.find('<'); lt != std::string_view::npos && !m_options.lenient)
                 return fail_at(start + lt, "'<' in an attribute value");
             // Literal white space becomes a space; "&#10;" stays a newline.
             std::string spaced_out(raw);
@@ -178,7 +204,8 @@ private:
             std::string value;
             if(!decode(spaced_out, start, value))
                 return false;
-            node.attributes.push_back({std::string(name), std::move(value)});
+            if(!repeated)
+                node.attributes.push_back({std::string(name), std::move(value)});
         }
     }
 
@@ -209,18 +236,37 @@ private:
         const auto colon = node.name.find(':');
         const auto prefix = colon == std::string::npos ? std::string_view() : std::string_view(node.name).substr(0, colon);
         std::string_view uri;
-        if(!lookup(prefix, uri))
+        if(!lookup(prefix, uri) && !m_options.lenient)
             return fail_at(tag_offset, "undeclared namespace prefix in <" + node.name + ">");
         node.namespace_uri = uri;
         node.space = detail::classify(uri);
+        if(m_options.lenient && prefix.empty() && !node.find_attribute("xmlns"))
+            guess_namespace(node);
         for(const auto& a : node.attributes) {
             const auto at = a.name.find(':');
             if(at == std::string::npos || a.name.compare(0, 6, "xmlns:") == 0)
                 continue;
-            if(!lookup(std::string_view(a.name).substr(0, at), uri))
+            if(!lookup(std::string_view(a.name).substr(0, at), uri) && !m_options.lenient)
                 return fail_at(tag_offset, "undeclared namespace prefix in " + a.name);
         }
         return true;
+    }
+
+    // What a browser would assume where a file does not declare its namespaces.
+    void guess_namespace(element& node) const
+    {
+        const element* parent = m_stack.empty() ? nullptr : &m_stack.back().node;
+        ns space = parent ? parent->space : node.space;
+        if(node.name == "svg")
+            space = ns::svg;
+        else if(node.name == "math")
+            space = ns::mathml;
+        else if(parent && parent->space == ns::svg && detail::one_of(parent->local_name(), {"foreignObject", "desc", "title"}))
+            space = ns::html;
+        if(space == ns::other || space == ns::none)
+            return;  // the declared URI, if any, is already right
+        node.space = space;
+        node.namespace_uri = detail::uri_of(space);
     }
 
     bool start_tag()
@@ -230,7 +276,7 @@ private:
         const auto name = m_in.read_name();
         if(name.empty())
             return fail("expected an element name");
-        if(m_stack.empty() && m_has_root)
+        if(m_stack.empty() && m_has_root && !m_options.lenient)
             return fail_at(begin, "a second root element");
         if(m_stack.size() >= m_options.max_depth)
             return fail_at(begin, "nesting is too deep");
@@ -249,9 +295,11 @@ private:
 
         f.range.inner_begin = m_in.pos;
         m_has_root = true;
+        const bool is_void = m_options.lenient && (f.node.space == ns::html || f.node.space == ns::svg)
+            && detail::is_void_element(f.node.name);
         m_out.start_element(f.node);
         m_stack.push_back(std::move(f));
-        if(self_closing)
+        if(self_closing || is_void)
             close(m_in.pos, m_in.pos);
         return true;
     }
@@ -261,8 +309,25 @@ private:
         const auto inner_end = m_in.pos - 2;
         const auto name = m_in.read_name();
         m_in.skip_space();
-        if(name.empty() || !m_in.consume(">"))
-            return fail("malformed end tag");
+        if(name.empty() || !m_in.consume(">")) {
+            if(!m_options.lenient)
+                return fail("malformed end tag");
+            std::string_view junk;
+            if(!m_in.read_until(">", junk))
+                m_in.pos = m_in.input.size();
+        }
+        if(m_options.lenient) {
+            // Close up to the nearest open element of that name; ignore a stray end tag.
+            std::size_t i = m_stack.size();
+            while(i > 0 && m_stack[i - 1].node.name != name)
+                --i;
+            if(i > 0) {
+                while(m_stack.size() > i)
+                    close(inner_end, inner_end);
+                close(inner_end, m_in.pos);
+            }
+            return true;
+        }
         if(m_stack.empty() || m_stack.back().node.name != name)
             return fail_at(inner_end, "unexpected </" + std::string(name) + ">");
         close(inner_end, m_in.pos);
