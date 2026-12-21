@@ -18,4 +18,13 @@ struct xml_options {
 /// On failure the handler has received the events up to the error.
 parse_result parse_xml(std::string_view input, handler& out, const xml_options& options = {});
 
+struct html_options {
+    std::size_t max_depth = 512;  ///< deeper nesting is an error
+};
+
+/// Parses UTF-8 HTML. Never fails on bad markup, only on max_depth.
+/// A practical subset of the HTML tree rules: void and raw-text elements and implied end tags.
+/// It does not add <html>/<head>/<body>, move content out of tables or rebuild misnested formatting.
+parse_result parse_html(std::string_view input, handler& out, const html_options& options = {});
+
 } // namespace htxml

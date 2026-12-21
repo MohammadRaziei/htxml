@@ -10,6 +10,7 @@ option(HTXML_BUILD_TESTS "Build htxml tests" ${_htxml_top})
 
 add_library(htxml STATIC
     src/entities.cpp
+    src/html_parser.cpp
     src/scanner.cpp
     src/xml_parser.cpp
 )
