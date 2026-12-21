@@ -11,3 +11,4 @@ function(htxml_test name)
 endfunction()
 
 htxml_test(scanner)
+htxml_test(entities)

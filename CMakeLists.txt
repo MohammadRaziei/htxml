@@ -9,6 +9,7 @@ endif()
 option(HTXML_BUILD_TESTS "Build htxml tests" ${_htxml_top})
 
 add_library(htxml STATIC
+    src/entities.cpp
     src/scanner.cpp
 )
 add_library(htxml::htxml ALIAS htxml)
