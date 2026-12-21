@@ -13,6 +13,7 @@ add_library(htxml STATIC
     src/foreign.cpp
     src/html_parser.cpp
     src/scanner.cpp
+    src/writer.cpp
     src/xml_parser.cpp
 )
 add_library(htxml::htxml ALIAS htxml)
