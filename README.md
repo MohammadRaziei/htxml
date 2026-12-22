@@ -22,6 +22,54 @@ int main() {
 | `parse_xml` with `lenient = true` | Accepts common mistakes in real SVG and XML files |
 | `parse_html` | HTML with nested SVG and MathML |
 
+## Python
+
+```sh
+pip install .
+```
+
+```python
+import htxml
+
+class Links:
+    def start_element(self, element):
+        if element.name == "a":
+            print(element.attributes.get("href"))
+
+htxml.parse_html("<a href='x'>y</a>", Links())
+```
+
+A handler is any object with some of `start_element`, `end_element`, `text`, `cdata`, `comment`,
+`doctype` and `processing_instruction`. `htxml.Writer` is one. Errors raise `htxml.ParseError`.
+Source offsets count UTF-8 bytes, not `str` characters.
+
+The wheel also holds the C++ SDK: `htxml.get_include_dir()`, `get_lib_dir()`, `get_cmake_dir()`.
+
+## Streaming reader
+
+`xml_reader` is a pull parser for strict XML. It reads a whole document in place, or is fed piece by piece:
+
+```cpp
+htxml::xml_reader reader;
+while (read_chunk(chunk)) {
+    reader.feed(chunk);
+    while (auto event = reader.next())
+        use(event);  // the views in it are valid until the next call
+}
+reader.finish();
+while (auto event = reader.next())
+    use(event);
+if (!reader.result())
+    std::cerr << reader.result().error.message << '\n';
+```
+
+Long text may arrive in several events. Benchmarks against pugixml:
+
+```sh
+cmake -S . -B build-bench -DCMAKE_BUILD_TYPE=Release -DHTXML_BUILD_BENCHMARKS=ON
+cmake --build build-bench --target htxml_benchmark
+```
+
 ## Design
 
 ```
@@ -48,6 +96,9 @@ cmake -S . -B build
 cmake --build build
 ctest --test-dir build
 ```
+
+The CMake build also builds the Python package (needs `pip install -r requirements-dev.txt`).
+For C++ only, configure with `-DHTXML_BUILD_PYTHON=OFF`.
 
 ```cmake
 add_subdirectory(htxml)  # or find_package(htxml)

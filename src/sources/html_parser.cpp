@@ -57,11 +57,11 @@ private:
         return detail::is_alpha(c) || c == '/' || c == '!' || c == '?';
     }
 
-    std::string decode(std::string_view raw) const
+    std::string decode(std::string_view raw, detail::entity_set set = detail::entity_set::html_text) const
     {
         std::string out;
         std::size_t at = 0;
-        detail::decode_entities(detail::normalize_newlines(raw), detail::entity_set::html, false, out, at);
+        detail::decode_entities(detail::normalize_newlines(raw), set, false, out, at);
         return out;
     }
 
@@ -155,12 +155,12 @@ private:
                 const char quote = m_in.peek();
                 if(quote == '"' || quote == '\'') {
                     ++m_in.pos;
-                    value = decode(rest_until(std::string_view(&quote, 1)));
+                    value = decode(rest_until(std::string_view(&quote, 1)), detail::entity_set::html_attribute);
                 } else {
                     const auto from = m_in.pos;
                     while(!m_in.done() && !detail::is_space(m_in.peek()) && m_in.peek() != '>')
                         ++m_in.pos;
-                    value = decode(m_in.input.substr(from, m_in.pos - from));
+                    value = decode(m_in.input.substr(from, m_in.pos - from), detail::entity_set::html_attribute);
                 }
             }
             if(seen.insert(name).second)

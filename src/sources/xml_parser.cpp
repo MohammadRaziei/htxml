@@ -197,7 +197,7 @@ private:
             if(const auto lt = raw.find('<'); lt != std::string_view::npos && !m_options.lenient)
                 return fail_at(start + lt, "'<' in an attribute value");
             // Literal white space becomes a space; "&#10;" stays a newline.
-            std::string spaced_out(raw);
+            std::string spaced_out = detail::normalize_newlines(raw);
             for(char& c : spaced_out)
                 if(c == '\n' || c == '\t' || c == '\r')
                     c = ' ';
@@ -230,7 +230,9 @@ private:
         for(const auto& a : node.attributes) {
             if(a.name == "xmlns")
                 m_bindings.emplace_back(std::string(), a.value);
-            else if(a.name.compare(0, 6, "xmlns:") == 0)
+            else if(a.name == "xmlns:" && !m_options.lenient)
+                return fail_at(tag_offset, "empty namespace prefix");
+            else if(a.name.size() > 6 && a.name.compare(0, 6, "xmlns:") == 0)
                 m_bindings.emplace_back(a.name.substr(6), a.value);
         }
         const auto colon = node.name.find(':');

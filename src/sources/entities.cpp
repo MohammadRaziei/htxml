@@ -16,6 +16,10 @@ constexpr entity html_entities[] = {
 #include "entities_table.inc"
 };
 
+constexpr std::string_view legacy_names[] = {
+#include "legacy_entities_table.inc"
+};
+
 void append_utf8(std::string& out, unsigned long cp)
 {
     if(cp < 0x80) {
@@ -54,7 +58,7 @@ unsigned long html_remap(unsigned long cp) noexcept
 bool decode_one(std::string_view body, entity_set set, std::string& out)
 {
     if(body.size() > 1 && body[0] == '#') {
-        const bool hex = body[1] == 'x' || (set == entity_set::html && body[1] == 'X');
+        const bool hex = body[1] == 'x' || (set != entity_set::xml && body[1] == 'X');
         std::size_t i = hex ? 2 : 1;
         if(i == body.size())
             return false;
@@ -74,7 +78,7 @@ bool decode_one(std::string_view body, entity_set set, std::string& out)
             if(cp > 0x10FFFF)
                 return false;
         }
-        if(set == entity_set::html)
+        if(set != entity_set::xml)
             cp = html_remap(cp);
         if(!valid_code_point(cp))
             return false;
@@ -100,6 +104,30 @@ bool decode_one(std::string_view body, entity_set set, std::string& out)
     return true;
 }
 
+// A reference with no ';'. Returns the bytes used after '&', or 0.
+std::size_t decode_unterminated(std::string_view rest, entity_set set, std::string& out)
+{
+    if(!rest.empty() && rest[0] == '#') {
+        const bool hex = rest.size() > 1 && (rest[1] == 'x' || rest[1] == 'X');
+        std::size_t end = hex ? 2 : 1;
+        while(end < rest.size()
+              && (is_digit(rest[end]) || (hex && ((rest[end] >= 'a' && rest[end] <= 'f') || (rest[end] >= 'A' && rest[end] <= 'F')))))
+            ++end;
+        return decode_one(rest.substr(0, end), set, out) ? end : 0;
+    }
+    // The longest old name that starts here: "&notit" is "&not" followed by "it".
+    std::size_t best = 0;
+    for(auto name : legacy_names)
+        if(name.size() > best && rest.substr(0, name.size()) == name)
+            best = name.size();
+    if(best == 0)
+        return 0;
+    if(set == entity_set::html_attribute && best < rest.size()
+       && (rest[best] == '=' || is_alpha(rest[best]) || is_digit(rest[best])))
+        return 0;
+    return decode_one(rest.substr(0, best), set, out) ? best : 0;
+}
+
 } // namespace
 
 bool decode_entities(std::string_view in, entity_set set, bool strict, std::string& out, std::size_t& error_offset)
@@ -119,6 +147,12 @@ bool decode_entities(std::string_view in, entity_set set, bool strict, std::stri
         if(end < in.size() && in[end] == ';' && decode_one(in.substr(amp + 1, end - amp - 1), set, out)) {
             pos = end + 1;
             continue;
+        }
+        if(set == entity_set::html_text || set == entity_set::html_attribute) {
+            if(const auto used = decode_unterminated(in.substr(amp + 1), set, out)) {
+                pos = amp + 1 + used;
+                continue;
+            }
         }
         if(strict) {
             error_offset = amp;

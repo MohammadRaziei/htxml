@@ -1,0 +1,7 @@
+# build
+scikit-build-core
+nanobind
+build
+
+# tests
+pytest

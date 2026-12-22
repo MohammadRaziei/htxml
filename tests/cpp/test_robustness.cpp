@@ -1,5 +1,5 @@
 // Deterministic mutation test: no input may crash a parser or unbalance its events.
-#include "check.h"
+#include "doctest.h"
 #include "htxml/htxml.h"
 
 #include <random>
@@ -10,11 +10,11 @@ struct balance : htxml::handler {
     void end_element(const htxml::element&, const htxml::source_range& r) override
     {
         --depth;
-        CHECK(r.begin <= r.inner_begin && r.inner_begin <= r.inner_end && r.inner_end <= r.end);
+        CHECK((r.begin <= r.inner_begin && r.inner_begin <= r.inner_end && r.inner_end <= r.end));
     }
 };
 
-int main()
+TEST_CASE("robustness")
 {
     const std::string seeds[] = {
         "<svg xmlns='http://www.w3.org/2000/svg'><foreignObject><div>a<br>&nbsp;</div></foreignObject></svg>",
@@ -38,8 +38,7 @@ int main()
             options.lenient = mode == 1;
             const auto r = mode == 2 ? htxml::parse_html(in, b) : htxml::parse_xml(in, b, options);
             if(r)
-                CHECK_EQ(b.depth, 0L);
+                CHECK(b.depth == 0L);
         }
     }
-    return failures != 0;
 }

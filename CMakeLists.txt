@@ -1,5 +1,10 @@
 cmake_minimum_required(VERSION 3.16)
-project(htxml VERSION 0.1.0 LANGUAGES CXX)
+file(STRINGS ${CMAKE_CURRENT_SOURCE_DIR}/include/htxml/version.h _htxml_version_lines REGEX "#define HTXML_VERSION_")
+foreach(_part MAJOR MINOR PATCH)
+    string(REGEX MATCH "HTXML_VERSION_${_part} ([0-9]+)" _ "${_htxml_version_lines}")
+    set(_htxml_${_part} ${CMAKE_MATCH_1})
+endforeach()
+project(htxml VERSION ${_htxml_MAJOR}.${_htxml_MINOR}.${_htxml_PATCH} LANGUAGES CXX)
 
 include(GNUInstallDirs)
 
@@ -10,14 +15,23 @@ else()
 endif()
 option(HTXML_BUILD_TESTS "Build htxml tests" ${_htxml_top})
 option(HTXML_INSTALL "Install the htxml CMake package" ${_htxml_top})
+option(HTXML_BUILD_PYTHON "Build the Python package" ${_htxml_top})
+option(HTXML_BUILD_BENCHMARKS "Build the benchmarks (downloads pugixml)" OFF)
+
+# A wheel carries the C++ SDK inside the package, at htxml/sdk.
+if(DEFINED SKBUILD)
+    set(CMAKE_INSTALL_INCLUDEDIR htxml/sdk/include)
+    set(CMAKE_INSTALL_LIBDIR htxml/sdk/lib)
+endif()
 
 add_library(htxml STATIC
-    src/entities.cpp
-    src/foreign.cpp
-    src/html_parser.cpp
-    src/scanner.cpp
-    src/writer.cpp
-    src/xml_parser.cpp
+    src/sources/entities.cpp
+    src/sources/foreign.cpp
+    src/sources/html_parser.cpp
+    src/sources/scanner.cpp
+    src/sources/writer.cpp
+    src/sources/xml_parser.cpp
+    src/sources/xml_reader.cpp
 )
 add_library(htxml::htxml ALIAS htxml)
 target_compile_features(htxml PUBLIC cxx_std_17)
@@ -26,7 +40,15 @@ target_include_directories(htxml PUBLIC
     $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include>
     $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
 
-if(HTXML_BUILD_TESTS)
+if(HTXML_BUILD_PYTHON OR DEFINED SKBUILD)
+    add_subdirectory(src/bindings/python)
+endif()
+
+if(HTXML_BUILD_BENCHMARKS AND NOT DEFINED SKBUILD)
+    add_subdirectory(benchmarks)
+endif()
+
+if(HTXML_BUILD_TESTS AND NOT DEFINED SKBUILD)
     enable_testing()
     add_subdirectory(tests)
 endif()
