@@ -1,4 +1,4 @@
-// The reader must agree with parse_xml(), however the input is cut into pieces.
+// The reader must agree with xml_sax(), however the input is cut into pieces.
 #include "doctest.h"
 
 #include "htxml/htxml.h"
@@ -7,25 +7,25 @@
 
 namespace {
 
-struct record : htxml::handler {
+struct record : htxml::sax_handler {
     std::string out;
-    void start_element(const htxml::element& e) override
+    void on_start(const htxml::element& e) override
     {
         out += '<' + e.name + '|' + e.namespace_uri;
         for(const auto& a : e.attributes)
             out += ' ' + a.name + '=' + a.value;
         out += '>';
     }
-    void end_element(const htxml::element& e, const htxml::source_range& r) override
+    void on_end(const htxml::element& e, const htxml::source_range& r) override
     {
         out += "</" + e.name + ' ' + std::to_string(r.begin) + ':' + std::to_string(r.inner_begin) + ':'
             + std::to_string(r.inner_end) + ':' + std::to_string(r.end) + '>';
     }
-    void text(std::string_view t) override { out += 't' + std::string(t); }
-    void cdata(std::string_view t) override { out += 'c' + std::string(t); }
-    void comment(std::string_view t) override { out += '!' + std::string(t); }
-    void doctype(std::string_view t) override { out += 'd' + std::string(t); }
-    void processing_instruction(std::string_view a, std::string_view b) override
+    void on_text(std::string_view t) override { out += 't' + std::string(t); }
+    void on_cdata(std::string_view t) override { out += 'c' + std::string(t); }
+    void on_comment(std::string_view t) override { out += '!' + std::string(t); }
+    void on_doctype(std::string_view t) override { out += 'd' + std::string(t); }
+    void on_instruction(std::string_view a, std::string_view b) override
     {
         out += '?' + std::string(a) + ' ' + std::string(b);
     }
@@ -40,13 +40,13 @@ void forward(const htxml::event& e, record& to)
     for(auto a = e.begin_attributes(); a != e.end_attributes(); ++a)
         node.attributes.push_back({std::string(a->name), std::string(a->value)});
     switch(e.type) {
-    case event_type::start_element: to.start_element(node); break;
-    case event_type::end_element: to.end_element(node, e.range); break;
-    case event_type::text: to.text(e.data); break;
-    case event_type::cdata: to.cdata(e.data); break;
-    case event_type::comment: to.comment(e.data); break;
-    case event_type::doctype: to.doctype(e.data); break;
-    case event_type::processing_instruction: to.processing_instruction(e.name, e.data); break;
+    case event_type::start_element: to.on_start(node); break;
+    case event_type::end_element: to.on_end(node, e.range); break;
+    case event_type::text: to.on_text(e.value); break;
+    case event_type::cdata: to.on_cdata(e.value); break;
+    case event_type::comment: to.on_comment(e.value); break;
+    case event_type::doctype: to.on_doctype(e.value); break;
+    case event_type::processing_instruction: to.on_instruction(e.name, e.value); break;
     case event_type::none: break;
     }
 }
@@ -72,12 +72,12 @@ std::string read(const std::string& in, std::size_t piece)
 std::string reference(const std::string& in)
 {
     record out;
-    return htxml::parse_xml(in, out) ? out.out : "error";
+    return htxml::xml_sax(in).parse(out) ? out.out : "error";
 }
 
 } // namespace
 
-TEST_CASE("reader agrees with parse_xml")
+TEST_CASE("reader agrees with xml_sax")
 {
     const std::string seeds[] = {
         "\xEF\xBB\xBF<?xml version='1.0'?><!DOCTYPE r [<!ENTITY x '>'>]><!--c--><r a='1&amp;2\r\n' b=\"x>y\">t&lt;\r\n"
@@ -114,7 +114,7 @@ TEST_CASE("long text arrives in pieces without breaking references")
     const auto drain = [&] {
         while(const auto e = reader.next())
             if(e.type == htxml::event_type::text) {
-                text += e.data;
+                text += e.value;
                 ++events;
             }
     };

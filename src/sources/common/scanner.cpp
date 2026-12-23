@@ -1,4 +1,4 @@
-#include "scanner.h"
+#include "common/scanner.h"
 
 namespace htxml::detail {
 

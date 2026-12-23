@@ -5,8 +5,10 @@ using htxml::format;
 
 static std::string from_html(std::string_view in, format to)
 {
-    htxml::writer w(to);
-    htxml::parse_html(in, w);
+    htxml::xml_writer as_xml;
+    htxml::html_writer as_html;
+    htxml::writer& w = to == format::xml ? static_cast<htxml::writer&>(as_xml) : as_html;
+    htxml::html_sax(in).parse(w);
     return w.str();
 }
 
@@ -19,8 +21,8 @@ TEST_CASE("writer")
                               "<svg xmlns=\"http://www.w3.org/2000/svg\"><rect/></svg>1&lt;2<script>a&lt;b</script></div>"));
 
     // What we write as XML parses strictly and is written the same way again.
-    htxml::writer again(format::xml);
-    CHECK(static_cast<bool>(htxml::parse_xml(xml, again)));
+    htxml::xml_writer again;
+    CHECK(static_cast<bool>(htxml::xml_sax(xml).parse(again)));
     CHECK(again.str() == xml);
     CHECK(from_html("<p @click=go [x]=1 1a=2 o:k=3>\x01t</p>", format::xml)
           == std::string("<p _x0040_click=\"go\" _x005B_x_x005D_=\"1\" _x0031_a=\"2\" o_x003A_k=\"3\""

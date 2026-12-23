@@ -4,10 +4,10 @@
 
 #include <random>
 
-struct balance : htxml::handler {
+struct balance : htxml::sax_handler {
     long depth = 0;
-    void start_element(const htxml::element&) override { ++depth; }
-    void end_element(const htxml::element&, const htxml::source_range& r) override
+    void on_start(const htxml::element&) override { ++depth; }
+    void on_end(const htxml::element&, const htxml::source_range& r) override
     {
         --depth;
         CHECK((r.begin <= r.inner_begin && r.inner_begin <= r.inner_end && r.inner_end <= r.end));
@@ -34,9 +34,7 @@ TEST_CASE("robustness")
         }
         for(int mode = 0; mode < 3; ++mode) {
             balance b;
-            htxml::xml_options options;
-            options.lenient = mode == 1;
-            const auto r = mode == 2 ? htxml::parse_html(in, b) : htxml::parse_xml(in, b, options);
+            const auto r = mode == 2 ? htxml::html_sax(in).parse(b) : htxml::xml_sax(in).lenient(mode == 1).parse(b);
             if(r)
                 CHECK(b.depth == 0L);
         }

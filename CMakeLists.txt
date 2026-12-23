@@ -25,13 +25,16 @@ if(DEFINED SKBUILD)
 endif()
 
 add_library(htxml STATIC
-    src/sources/entities.cpp
-    src/sources/foreign.cpp
-    src/sources/html_parser.cpp
-    src/sources/scanner.cpp
-    src/sources/writer.cpp
-    src/sources/xml_parser.cpp
-    src/sources/xml_reader.cpp
+    src/sources/common/entities.cpp
+    src/sources/common/scanner.cpp
+    src/sources/dom/document.cpp
+    src/sources/dom/xml_loader.cpp
+    src/sources/html/foreign.cpp
+    src/sources/html/sax.cpp
+    src/sources/write/writer.cpp
+    src/sources/xml/lenient.cpp
+    src/sources/xml/reader.cpp
+    src/sources/xml/sax.cpp
 )
 add_library(htxml::htxml ALIAS htxml)
 target_compile_features(htxml PUBLIC cxx_std_17)
@@ -39,6 +42,7 @@ set_target_properties(htxml PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_include_directories(htxml PUBLIC
     $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include>
     $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
+target_include_directories(htxml PRIVATE ${PROJECT_SOURCE_DIR}/src/sources)
 
 if(HTXML_BUILD_PYTHON OR DEFINED SKBUILD)
     add_subdirectory(src/bindings/python)

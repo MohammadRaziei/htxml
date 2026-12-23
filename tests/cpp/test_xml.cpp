@@ -4,23 +4,21 @@
 static std::string xml(std::string_view in)
 {
     dump d;
-    const auto r = htxml::parse_xml(in, d);
+    const auto r = htxml::xml_sax(in).parse(d);
     return r ? d.out : "error: " + r.error.message;
 }
 
 static std::string lax(std::string_view in)
 {
     dump d;
-    htxml::xml_options o;
-    o.lenient = true;
-    const auto r = htxml::parse_xml(in, d, o);
+    const auto r = htxml::xml_sax(in).lenient().parse(d);
     return r ? d.out : "error: " + r.error.message;
 }
 
-struct ranges : htxml::handler {
+struct ranges : htxml::sax_handler {
     std::string_view in;
     std::string inner;
-    void end_element(const htxml::element& e, const htxml::source_range& r) override
+    void on_end(const htxml::element& e, const htxml::source_range& r) override
     {
         if(e.local_name() == "foreignObject")
             inner = std::string(in.substr(r.inner_begin, r.inner_end - r.inner_begin));
@@ -45,15 +43,13 @@ TEST_CASE("xml")
     CHECK(lax("<a><b>") == std::string("a[b[]]"));
 
     dump d;
-    const auto r = htxml::parse_xml("<a>\n  </b>", d);
+    const auto r = htxml::xml_sax("<a>\n  </b>").parse(d);
     CHECK((!r && r.error.line == 2 && r.error.column == 3));
-    htxml::xml_options shallow;
-    shallow.max_depth = 2;
-    CHECK(!htxml::parse_xml("<a><a><a/></a></a>", d, shallow));
+    CHECK(!htxml::xml_sax("<a><a><a/></a></a>").max_depth(2).parse(d));
 
     // Nested foreignObject: the content of the outer one must be complete.
     ranges rg;
     rg.in = "<svg><foreignObject><svg><foreignObject>x</foreignObject></svg></foreignObject></svg>";
-    CHECK(static_cast<bool>(htxml::parse_xml(rg.in, rg)));
+    CHECK(static_cast<bool>(htxml::xml_sax(rg.in).parse(rg)));
     CHECK(rg.inner == std::string("<svg><foreignObject>x</foreignObject></svg>"));
 }

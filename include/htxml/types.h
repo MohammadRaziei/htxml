@@ -8,7 +8,7 @@
 namespace htxml {
 
 /// Namespace of an element. `other` keeps its URI in element::namespace_uri.
-enum class ns { none, html, svg, mathml, other };
+enum class ns : unsigned char { none, html, svg, mathml, other };
 
 struct attribute {
     std::string name;

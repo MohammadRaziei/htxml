@@ -3,31 +3,50 @@ htxml -- a small XML and HTML parser with no dependencies.
 
     import htxml
 
-    writer = htxml.Writer(htxml.Format.XML)
-    htxml.parse_html("<p>a<br>", writer)
-    print(writer)
+    doc = htxml.XmlDocument("<g><rect id='a'/></g>")     # a tree
+    htxml.HtmlSax("<p>a<br>").parse(htxml.HtmlWriter())  # callbacks
 
-A handler is any object with some of the methods start_element(element), end_element(element, range),
-text(data), cdata(data), comment(data), doctype(data) and processing_instruction(target, data).
+A handler is any object with some of the methods on_start(element), on_end(element, range), on_text(data),
+on_cdata(data), on_comment(data), on_doctype(data) and on_instruction(target, data).
 """
 
 import os as _os
 
 from .errors import ParseError
-from .htxml_py import Element, Format, Namespace, SourceRange, Writer, parse_html, parse_xml
+from .htxml_py import (
+    Document,
+    Element,
+    HtmlDocument,
+    HtmlSax,
+    HtmlWriter,
+    Namespace,
+    Node,
+    NodeType,
+    SourceRange,
+    Writer,
+    XmlDocument,
+    XmlSax,
+    XmlWriter,
+)
 
 __all__ = [
+    "Document",
     "Element",
-    "Format",
+    "HtmlDocument",
+    "HtmlSax",
+    "HtmlWriter",
     "Namespace",
+    "Node",
+    "NodeType",
     "ParseError",
     "SourceRange",
     "Writer",
+    "XmlDocument",
+    "XmlSax",
+    "XmlWriter",
     "get_cmake_dir",
     "get_include_dir",
     "get_lib_dir",
-    "parse_html",
-    "parse_xml",
 ]
 
 # The C++ SDK that a wheel carries: headers, the static library and its CMake package.

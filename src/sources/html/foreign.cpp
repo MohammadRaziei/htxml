@@ -1,7 +1,7 @@
-#include "foreign.h"
+#include "html/foreign.h"
 
-#include "html_rules.h"
-#include "scanner.h"
+#include "common/html_rules.h"
+#include "common/scanner.h"
 
 namespace htxml::detail {
 namespace {

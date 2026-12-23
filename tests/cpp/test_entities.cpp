@@ -1,5 +1,5 @@
 #include "doctest.h"
-#include "entities.h"
+#include "common/entities.h"
 
 using namespace htxml::detail;
 

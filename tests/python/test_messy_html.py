@@ -28,8 +28,8 @@ MESSY = [
 
 
 def to_xml(markup):
-    writer = htxml.Writer(htxml.Format.XML)
-    htxml.parse_html(markup, writer)
+    writer = htxml.XmlWriter()
+    htxml.HtmlSax(markup).parse(writer)
     return writer.getvalue()
 
 

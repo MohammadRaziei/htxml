@@ -1,30 +1,32 @@
 #pragma once
 
-#include "handler.h"
+#include "sax_handler.h"
 
 namespace htxml {
 
 enum class format { xml, html };
 
-/// A handler that serializes events back to markup, so parsers can feed it directly.
+/// A sax_handler that serializes events back to markup; use xml_writer or html_writer.
 ///
 /// format::html writes names and values as they are. format::xml makes what HTML allows and XML does
 /// not safe: a bad name character becomes _xHHHH_ ("@click" is "_x0040_click"), as does the ':' of an
 /// undeclared prefix (xlink is declared instead), and control characters are dropped. A document without exactly one root element is wrapped in <root>.
-class writer : public handler {
+class writer : public sax_handler {
 public:
-    explicit writer(format target) : m_format(target) {}
 
     /// The markup written so far.
     std::string str() const;
 
-    void start_element(const element& e) override;
-    void end_element(const element& e, const source_range& range) override;
-    void text(std::string_view data) override;
-    void cdata(std::string_view data) override;
-    void comment(std::string_view data) override;
-    void doctype(std::string_view data) override;
-    void processing_instruction(std::string_view target, std::string_view data) override;
+    void on_start(const element& e) override;
+    void on_end(const element& e, const source_range& range) override;
+    void on_text(std::string_view data) override;
+    void on_cdata(std::string_view data) override;
+    void on_comment(std::string_view data) override;
+    void on_doctype(std::string_view data) override;
+    void on_instruction(std::string_view target, std::string_view data) override;
+
+protected:
+    explicit writer(format target) : m_format(target) {}
 
 private:
     struct open_element {
@@ -46,6 +48,18 @@ private:
     bool m_loose_text = false;  ///< text outside every element
     std::vector<open_element> m_open;
     bool m_pending = false;
+};
+
+/// Writes safe XML, whatever the events came from.
+class xml_writer final : public writer {
+public:
+    xml_writer() : writer(format::xml) {}
+};
+
+/// Writes HTML: names and values as they are.
+class html_writer final : public writer {
+public:
+    html_writer() : writer(format::html) {}
 };
 
 } // namespace htxml

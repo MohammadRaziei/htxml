@@ -1,53 +1,60 @@
 # htxml
 
-A small C++17 XML and HTML parser with **no dependencies**. It streams events to a `handler`;
-it does not build a DOM.
+A small C++17 XML and HTML parser with **no dependencies**: a streaming reader, event handlers and a DOM.
+
+Pick the class that fits the job. XML and HTML use the same names.
+
+| Need | XML | HTML |
+|---|---|---|
+| A tree (DOM) | `xml_document` | `html_document` |
+| Callbacks (SAX) | `xml_sax` | `html_sax` |
+| Pull events, input in pieces | `xml_reader` | |
+| Output | `xml_writer` | `html_writer` |
+
+Errors are always a `parse_result` with a message, line and column.
+
+## Document
 
 ```cpp
 #include <htxml/htxml.h>
-#include <iostream>
 
-int main() {
-    htxml::writer out(htxml::format::xml);
-    const auto result = htxml::parse_html("<p>a<br><svg viewbox='0 0 1 1'/>", out);
-    if (!result)
-        std::cerr << result.error.line << ':' << result.error.column << ' ' << result.error.message << '\n';
-    std::cout << out.str() << '\n';
-}
+htxml::xml_document doc;
+if (auto result = doc.load("<g><rect id='a'/></g>"); !result)
+    std::cerr << result.error.message << '\n';
+
+htxml::node* rect = doc.document_element()->child("rect");
+for (const auto& attribute : rect->attributes())
+    std::cout << attribute.name() << '=' << attribute.value() << '\n';
+std::cout << doc.to_string() << '\n';
+
+htxml::html_document page;
+page.load("<p>a<br>");
 ```
 
-| Function | Behaviour |
-|---|---|
-| `parse_xml` | Strict XML with namespaces |
-| `parse_xml` with `lenient = true` | Accepts common mistakes in real SVG and XML files |
-| `parse_html` | HTML with nested SVG and MathML |
+Both derive from `htxml::document`, so code that walks or edits a tree takes either.
+`load_view()` does not copy the input, which must then outlive the document.
+`lenient()`, `skip_blank_text()` and `max_depth()` are set before loading.
 
-## Python
+## SAX
 
-```sh
-pip install .
+```cpp
+struct links : htxml::sax_handler {
+    void on_start(const htxml::element& e) override {
+        if (const auto* href = e.find_attribute("href"))
+            std::cout << *href << '\n';
+    }
+};
+
+links handler;
+htxml::html_sax("<a href='x'>y</a>").parse(handler);
+htxml::xml_sax(input).lenient().parse(handler);
 ```
 
-```python
-import htxml
-
-class Links:
-    def start_element(self, element):
-        if element.name == "a":
-            print(element.attributes.get("href"))
-
-htxml.parse_html("<a href='x'>y</a>", Links())
-```
-
-A handler is any object with some of `start_element`, `end_element`, `text`, `cdata`, `comment`,
-`doctype` and `processing_instruction`. `htxml.Writer` is one. Errors raise `htxml.ParseError`.
-Source offsets count UTF-8 bytes, not `str` characters.
-
-The wheel also holds the C++ SDK: `htxml.get_include_dir()`, `get_lib_dir()`, `get_cmake_dir()`.
+A writer is a handler too: `htxml::xml_writer out; htxml::html_sax(markup).parse(out); out.str();`
 
 ## Streaming reader
 
-`xml_reader` is a pull parser for strict XML. It reads a whole document in place, or is fed piece by piece:
+`xml_reader` is a pull parser for strict XML (no lenient mode yet):
 
 ```cpp
 htxml::xml_reader reader;
@@ -63,29 +70,52 @@ if (!reader.result())
     std::cerr << reader.result().error.message << '\n';
 ```
 
-Long text may arrive in several events. Benchmarks against pugixml:
+Benchmarks against pugixml:
 
 ```sh
 cmake -S . -B build-bench -DCMAKE_BUILD_TYPE=Release -DHTXML_BUILD_BENCHMARKS=ON
 cmake --build build-bench --target htxml_benchmark
 ```
 
+## Python
+
+```sh
+pip install .
+```
+
+```python
+import htxml
+
+doc = htxml.XmlDocument("<g><rect id='a'/></g>")  # or HtmlDocument
+print(doc.document_element.child("rect").attributes)
+
+class Links:
+    def on_start(self, element):
+        if "href" in element.attributes:
+            print(element.attributes["href"])
+
+htxml.HtmlSax("<a href='x'>y</a>").parse(Links())  # or XmlSax(markup, lenient=True)
+```
+
+A Python document is loaded once, when it is created. `xml_reader` has no Python binding yet.
+Source offsets count UTF-8 bytes. The wheel also holds the C++ SDK: `htxml.get_cmake_dir()`.
+
 ## Design
 
 ```
-input -> scanner -> xml_parser / html_parser -> handler (your DOM, or writer)
-                        |            |
-                     entities   html_rules, foreign
+include/htxml/   document, sax, sax_handler, reader, writer
+src/sources/
+  common/        scanning, entities, namespaces
+  xml/           lexical rules, reader, sax, lenient parser
+  html/          HTML tree rules and SVG/MathML content
+  dom/           tree and the one-pass strict XML loader
+  write/         XML and HTML output
 ```
-
-- Every element carries its namespace, so HTML, SVG and MathML nest to any depth in one stream.
-- `end_element` gives byte offsets, so the source markup of any element can be sliced from the input.
-- Nesting is limited (`max_depth`), and a DTD is never expanded.
 
 ## Limits
 
 - Input is UTF-8. Other encodings must be converted first.
-- `parse_html` is not a full HTML5 parser: it does not add `<html>`, `<head>` or `<body>`, move content
+- `html_sax` is not a full HTML5 parser: it does not add `<html>`, `<head>` or `<body>`, move content
   out of tables (foster parenting) or rebuild misnested formatting elements (adoption agency).
 - Strict XML mode does not check every well-formedness rule (for example `--` inside a comment).
 

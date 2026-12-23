@@ -1,10 +1,10 @@
-#include "htxml/parser.h"
+#include "htxml/sax.h"
 
-#include "entities.h"
-#include "foreign.h"
-#include "html_rules.h"
-#include "namespaces.h"
-#include "scanner.h"
+#include "common/entities.h"
+#include "html/foreign.h"
+#include "common/html_rules.h"
+#include "common/namespaces.h"
+#include "common/scanner.h"
 
 #include <set>
 
@@ -30,8 +30,8 @@ bool is_scope_boundary(const element& e) noexcept
 
 class html_parser {
 public:
-    html_parser(std::string_view input, handler& out, const html_options& options)
-        : m_in{input}, m_out(out), m_options(options)
+    html_parser(std::string_view input, sax_handler& out, std::size_t max_depth)
+        : m_in{input}, m_out(out), m_max_depth(max_depth)
     {
     }
 
@@ -72,7 +72,7 @@ private:
             const auto next = m_in.input.find('<', m_in.pos + 1);
             m_in.pos = next == std::string_view::npos ? m_in.input.size() : next;
         } while(!m_in.done() && !opens_markup());
-        m_out.text(decode(m_in.input.substr(start, m_in.pos - start)));
+        m_out.on_text(decode(m_in.input.substr(start, m_in.pos - start)));
     }
 
     bool in_foreign() const noexcept { return !m_stack.empty() && m_stack.back().node.space != ns::html; }
@@ -99,22 +99,22 @@ private:
     {
         const auto begin = m_in.pos;
         if(m_in.consume("<!--")) {
-            m_out.comment(rest_until("-->"));
+            m_out.on_comment(rest_until("-->"));
         } else if(in_foreign() && m_in.consume("<![CDATA[")) {
-            m_out.cdata(detail::normalize_newlines(rest_until("]]>")));
+            m_out.on_cdata(detail::normalize_newlines(rest_until("]]>")));
         } else if(m_in.consume("<!")) {
             const auto body = rest_until(">");
             if(detail::to_lower(body.substr(0, 7)) == "doctype")
-                m_out.doctype(body.substr(7));
+                m_out.on_doctype(body.substr(7));
             else
-                m_out.comment(body);
+                m_out.on_comment(body);
         } else if(m_in.consume("<?")) {
-            m_out.comment(rest_until(">"));
+            m_out.on_comment(rest_until(">"));
         } else if(m_in.consume("</")) {
             if(detail::is_alpha(m_in.peek()))
                 end_tag(begin);
             else
-                m_out.comment(rest_until(">"));
+                m_out.on_comment(rest_until(">"));
         } else {
             start_tag();
         }
@@ -280,19 +280,19 @@ private:
         const auto raw = m_in.input.substr(start, end - start);
         m_in.pos = end;
         if(!raw.empty())
-            m_out.text(escapable ? decode(raw) : detail::normalize_newlines(raw));
+            m_out.on_text(escapable ? decode(raw) : detail::normalize_newlines(raw));
     }
 
     void open(element node, std::size_t begin, bool closed)
     {
-        if(m_stack.size() >= m_options.max_depth) {
+        if(m_stack.size() >= m_max_depth) {
             m_result = detail::make_error(m_in.input, begin, "nesting is too deep");
             return;
         }
         source_range range;
         range.begin = begin;
         range.inner_begin = m_in.pos;
-        m_out.start_element(node);
+        m_out.on_start(node);
         m_stack.push_back({std::move(node), range});
         if(closed)
             close(m_in.pos, m_in.pos);
@@ -329,22 +329,22 @@ private:
         frame& f = m_stack.back();
         f.range.inner_end = inner_end;
         f.range.end = end;
-        m_out.end_element(f.node, f.range);
+        m_out.on_end(f.node, f.range);
         m_stack.pop_back();
     }
 
     scanner m_in;
-    handler& m_out;
-    const html_options& m_options;
+    sax_handler& m_out;
+    const std::size_t m_max_depth;
     parse_result m_result;
     std::vector<frame> m_stack;
 };
 
 } // namespace
 
-parse_result parse_html(std::string_view input, handler& out, const html_options& options)
+parse_result html_sax::parse(sax_handler& out) const
 {
-    return html_parser(input, out, options).run();
+    return html_parser(m_input, out, m_max_depth).run();
 }
 
 } // namespace htxml

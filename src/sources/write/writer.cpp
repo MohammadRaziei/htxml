@@ -1,7 +1,7 @@
 #include "htxml/writer.h"
 
-#include "html_rules.h"
-#include "scanner.h"
+#include "common/html_rules.h"
+#include "common/scanner.h"
 
 #include <algorithm>
 #include <set>
@@ -148,7 +148,7 @@ void writer::put_text(std::string_view data, bool raw)
         escape(m_out, data, false);
 }
 
-void writer::start_element(const element& e)
+void writer::on_start(const element& e)
 {
     finish_tag();
     const bool xml = m_format == format::xml;
@@ -210,7 +210,7 @@ void writer::start_element(const element& e)
     m_pending = true;
 }
 
-void writer::end_element(const element& e, const source_range&)
+void writer::on_end(const element& e, const source_range&)
 {
     const bool empty = m_pending;
     m_pending = false;
@@ -229,18 +229,18 @@ void writer::end_element(const element& e, const source_range&)
     m_out += "</" + name + ">";
 }
 
-void writer::text(std::string_view data)
+void writer::on_text(std::string_view data)
 {
     if(m_open.empty() && data.find_first_not_of(" \t\r\n") != std::string_view::npos)
         m_loose_text = true;
     put_text(data, !m_open.empty() && m_open.back().raw_text);
 }
 
-void writer::cdata(std::string_view data)
+void writer::on_cdata(std::string_view data)
 {
     const bool allowed = m_format == format::xml && data.find("]]>") == std::string_view::npos;
     if(!allowed) {
-        text(data);
+        on_text(data);
         return;
     }
     finish_tag();
@@ -250,7 +250,7 @@ void writer::cdata(std::string_view data)
     m_out += "]]>";
 }
 
-void writer::comment(std::string_view data)
+void writer::on_comment(std::string_view data)
 {
     finish_tag();
     m_out += "<!--";
@@ -268,7 +268,7 @@ void writer::comment(std::string_view data)
     m_out += "-->";
 }
 
-void writer::doctype(std::string_view data)
+void writer::on_doctype(std::string_view data)
 {
     finish_tag();
     while(!data.empty() && detail::is_space(data.front()))
@@ -301,7 +301,7 @@ void writer::doctype(std::string_view data)
     out += '>';
 }
 
-void writer::processing_instruction(std::string_view target, std::string_view data)
+void writer::on_instruction(std::string_view target, std::string_view data)
 {
     finish_tag();
     std::string& out = m_format == format::xml && m_roots == 0 && !m_loose_text ? m_prolog : m_out;

@@ -11,20 +11,20 @@ class Recorder:
         self.events = []
         self.ranges = {}
 
-    def start_element(self, element):
+    def on_start(self, element):
         self.events.append(("start", element.name, element.namespace))
 
-    def end_element(self, element, source_range):
+    def on_end(self, element, source_range):
         self.events.append(("end", element.name))
         self.ranges[element.name] = source_range
 
-    def text(self, data):
+    def on_text(self, data):
         self.events.append(("text", data))
 
 
 def test_events_and_namespaces():
     rec = Recorder()
-    htxml.parse_html("<svg><foreignObject><p>é</p></foreignObject></svg>", rec)
+    htxml.HtmlSax("<svg><foreignObject><p>é</p></foreignObject></svg>").parse(rec)
     ns = htxml.Namespace
     assert rec.events == [
         ("start", "svg", ns.SVG),
@@ -40,18 +40,18 @@ def test_events_and_namespaces():
 def test_ranges_are_utf8_byte_offsets():
     markup = "<a>é<b>x</b></a>"
     rec = Recorder()
-    htxml.parse_xml(markup, rec)
+    htxml.XmlSax(markup).parse(rec)
     r = rec.ranges["a"]
     assert markup.encode()[r.inner_begin : r.inner_end].decode() == "é<b>x</b>"
 
 
 def test_element_outlives_the_parse():
     class Keep:
-        def start_element(self, element):
+        def on_start(self, element):
             self.element = element
 
     keep = Keep()
-    htxml.parse_xml(f'<svg xmlns="{SVG}" width="1"/>', keep)
+    htxml.XmlSax(f'<svg xmlns="{SVG}" width="1"/>').parse(keep)
     assert keep.element.local_name == "svg"
     assert keep.element.namespace_uri == SVG
     assert keep.element.attributes == {"xmlns": SVG, "width": "1"}
@@ -59,61 +59,99 @@ def test_element_outlives_the_parse():
 
 def test_cdata_falls_back_to_text():
     rec = Recorder()
-    htxml.parse_xml("<a><![CDATA[<b>]]></a>", rec)
+    htxml.XmlSax("<a><![CDATA[<b>]]></a>").parse(rec)
     assert ("text", "<b>") in rec.events
 
 
 @pytest.mark.parametrize("markup", ["<p>a<br>", b"<p>a<br>"])
 def test_writer(markup):
-    writer = htxml.Writer(htxml.Format.HTML)
-    htxml.parse_html(markup, writer)
+    writer = htxml.HtmlWriter()
+    htxml.HtmlSax(markup).parse(writer)
     assert writer.getvalue() == str(writer) == "<p>a<br></p>"
 
 
 def test_writer_behind_a_python_handler():
-    writer = htxml.Writer(htxml.Format.XML)
+    writer = htxml.XmlWriter()
 
     class SkipComments:
-        start_element = writer.start_element
-        end_element = writer.end_element
-        text = writer.text
+        on_start = writer.on_start
+        on_end = writer.on_end
+        on_text = writer.on_text
 
-    htxml.parse_xml("<a><!--no--><b>t</b></a>", SkipComments())
+    htxml.XmlSax("<a><!--no--><b>t</b></a>").parse(SkipComments())
     assert writer.getvalue() == "<a><b>t</b></a>"
 
 
 def test_parse_error():
     with pytest.raises(htxml.ParseError) as info:
-        htxml.parse_xml("<a>\n  </b>", object())
+        htxml.XmlSax("<a>\n  </b>").parse(object())
     assert (info.value.line, info.value.column) == (2, 3)
     assert isinstance(info.value, ValueError)
 
 
 def test_lenient():
     with pytest.raises(htxml.ParseError):
-        htxml.parse_xml("<a>&nbsp;</a>", object())
-    htxml.parse_xml("<a>&nbsp;</a>", object(), lenient=True)
+        htxml.XmlSax("<a>&nbsp;</a>").parse(object())
+    htxml.XmlSax("<a>&nbsp;</a>", lenient=True).parse(object())
 
 
 def test_max_depth():
     with pytest.raises(htxml.ParseError):
-        htxml.parse_html("<div><div>", object(), max_depth=1)
+        htxml.HtmlSax("<div><div>", max_depth=1).parse(object())
 
 
 def test_handler_exception_propagates():
     class Boom:
-        def start_element(self, element):
+        def on_start(self, element):
             raise KeyError(element.name)
 
     with pytest.raises(KeyError):
-        htxml.parse_xml("<a/>", Boom())
+        htxml.XmlSax("<a/>").parse(Boom())
 
 
 def test_invalid_utf8_bytes():
     with pytest.raises(UnicodeDecodeError):
-        htxml.parse_html(b"<p>\xff</p>", Recorder())
+        htxml.HtmlSax(b"<p>\xff</p>").parse(Recorder())
 
 
 def test_sdk_is_shipped():
     assert os.path.isfile(os.path.join(htxml.get_include_dir(), "htxml", "htxml.h"))
     assert os.path.isfile(os.path.join(htxml.get_cmake_dir(), "htxmlConfig.cmake"))
+
+
+def test_xml_document():
+    doc = htxml.XmlDocument(f'<svg xmlns="{SVG}"><g id="a&amp;b"><rect/>t</g></svg>')
+    g = doc.document_element.child("g")
+    assert g.namespace == htxml.Namespace.SVG
+    assert g.attributes == {"id": "a&b"}
+    assert [c.type for c in g.children] == [htxml.NodeType.ELEMENT, htxml.NodeType.TEXT]
+    assert g.parent.name == "svg"
+    assert isinstance(doc, htxml.Document)
+
+
+def test_node_keeps_its_document_alive():
+    def rect():
+        return htxml.XmlDocument(b"<g><rect id='r'/></g>").document_element.children[0]
+
+    node = rect()
+    assert node.attributes == {"id": "r"}
+    assert node.parent.name == "g"
+
+
+def test_editing():
+    doc = htxml.XmlDocument("<a/>")
+    b = doc.append_element(doc.document_element, "b")
+    doc.set_attribute(b, "k", "1")
+    doc.append_text(b, "t")
+    assert str(doc) == '<a><b k="1">t</b></a>'
+    doc.remove(b)
+    assert str(doc) == "<a/>"
+    with pytest.raises(ValueError):
+        doc.append_text(b, "detached")
+    with pytest.raises(ValueError):
+        htxml.XmlDocument("<a/>").remove(doc.document_element)
+
+
+def test_html_document():
+    doc = htxml.HtmlDocument("<p>a<br><svg viewbox=x></svg>")
+    assert doc.to_string() == '<p>a<br><svg viewBox="x"/></p>'

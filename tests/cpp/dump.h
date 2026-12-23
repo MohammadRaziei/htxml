@@ -5,10 +5,10 @@
 #include <string>
 
 /// Records events as a compact string: svg:rect{x=1}[...] "text" <!--c-->
-struct dump : htxml::handler {
+struct dump : htxml::sax_handler {
     std::string out;
 
-    void start_element(const htxml::element& e) override
+    void on_start(const htxml::element& e) override
     {
         static constexpr const char* spaces[] = {"", "h:", "s:", "m:", "o:"};
         out += spaces[static_cast<int>(e.space)];
@@ -21,7 +21,7 @@ struct dump : htxml::handler {
         }
         out += '[';
     }
-    void end_element(const htxml::element&, const htxml::source_range&) override { out += ']'; }
-    void text(std::string_view t) override { out += '"' + std::string(t) + '"'; }
-    void comment(std::string_view t) override { out += "<!--" + std::string(t) + "-->"; }
+    void on_end(const htxml::element&, const htxml::source_range&) override { out += ']'; }
+    void on_text(std::string_view t) override { out += '"' + std::string(t) + '"'; }
+    void on_comment(std::string_view t) override { out += "<!--" + std::string(t) + "-->"; }
 };

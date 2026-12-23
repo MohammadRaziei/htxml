@@ -1,5 +1,5 @@
-#include "entities.h"
-#include "scanner.h"
+#include "common/entities.h"
+#include "common/scanner.h"
 
 #include <algorithm>
 #include <iterator>

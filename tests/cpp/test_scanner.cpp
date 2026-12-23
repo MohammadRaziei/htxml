@@ -1,5 +1,5 @@
 #include "doctest.h"
-#include "scanner.h"
+#include "common/scanner.h"
 
 using namespace htxml::detail;
 

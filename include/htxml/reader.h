@@ -17,7 +17,7 @@ struct attribute_view {
 struct event {
     event_type type = event_type::none;
     std::string_view name;           ///< element name, or processing instruction target
-    std::string_view data;           ///< text, CDATA, comment, DOCTYPE or instruction data
+    std::string_view value;          ///< text, CDATA, comment, DOCTYPE or instruction data
     std::string_view namespace_uri;  ///< of an element
     ns space = ns::none;             ///< of an element
     const attribute_view* attributes = nullptr;

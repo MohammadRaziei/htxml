@@ -10,30 +10,30 @@ using namespace nb::literals;
 namespace {
 
 /// Forwards events to the methods a Python object has; a missing method means "not interested".
-class python_handler final : public htxml::handler {
+class python_handler final : public htxml::sax_handler {
 public:
     explicit python_handler(nb::handle target)
-        : m_start(method(target, "start_element")), m_end(method(target, "end_element")), m_text(method(target, "text")),
-          m_cdata(method(target, "cdata")), m_comment(method(target, "comment")), m_doctype(method(target, "doctype")),
-          m_instruction(method(target, "processing_instruction"))
+        : m_start(method(target, "on_start")), m_end(method(target, "on_end")), m_text(method(target, "on_text")),
+          m_cdata(method(target, "on_cdata")), m_comment(method(target, "on_comment")), m_doctype(method(target, "on_doctype")),
+          m_instruction(method(target, "on_instruction"))
     {
     }
 
-    void start_element(const htxml::element& e) override
+    void on_start(const htxml::element& e) override
     {
         if(!m_start.is_none())
             m_start(nb::cast(e, nb::rv_policy::copy));
     }
-    void end_element(const htxml::element& e, const htxml::source_range& r) override
+    void on_end(const htxml::element& e, const htxml::source_range& r) override
     {
         if(!m_end.is_none())
             m_end(nb::cast(e, nb::rv_policy::copy), nb::cast(r, nb::rv_policy::copy));
     }
-    void text(std::string_view data) override { call(m_text, data); }
-    void cdata(std::string_view data) override { call(m_cdata.is_none() ? m_text : m_cdata, data); }
-    void comment(std::string_view data) override { call(m_comment, data); }
-    void doctype(std::string_view data) override { call(m_doctype, data); }
-    void processing_instruction(std::string_view target, std::string_view data) override
+    void on_text(std::string_view data) override { call(m_text, data); }
+    void on_cdata(std::string_view data) override { call(m_cdata.is_none() ? m_text : m_cdata, data); }
+    void on_comment(std::string_view data) override { call(m_comment, data); }
+    void on_doctype(std::string_view data) override { call(m_doctype, data); }
+    void on_instruction(std::string_view target, std::string_view data) override
     {
         if(!m_instruction.is_none())
             m_instruction(nb::str(target.data(), target.size()), nb::str(data.data(), data.size()));
@@ -64,6 +64,16 @@ void raise_on_error(const htxml::parse_result& result)
     throw nb::python_error();
 }
 
+/// bytes are UTF-8: decoding first reports invalid input as UnicodeDecodeError and keeps the offsets.
+nb::str as_text(nb::handle markup)
+{
+    if(nb::isinstance<nb::bytes>(markup))
+        return nb::str(markup.attr("decode")("utf-8"));
+    if(!nb::isinstance<nb::str>(markup))
+        throw nb::type_error("markup must be str or bytes");
+    return nb::borrow<nb::str>(markup);
+}
+
 /// Runs `parse` with a C++ writer directly, or with an adapter around any other object.
 template<class Parse>
 void run(nb::handle target, Parse&& parse)
@@ -76,37 +86,33 @@ void run(nb::handle target, Parse&& parse)
     }
 }
 
-void parse_xml(std::string_view markup, nb::handle target, bool lenient, std::size_t max_depth)
+// The parsers keep the Python string, so its bytes outlive them.
+struct py_xml_sax {
+    nb::str markup;
+    bool lenient;
+    std::size_t max_depth;
+};
+
+struct py_html_sax {
+    nb::str markup;
+    std::size_t max_depth;
+};
+
+/// Only nodes of `doc` that are still attached may be edited through it.
+htxml::node& attached(const htxml::document& doc, htxml::node& n)
 {
-    htxml::xml_options options;
-    options.lenient = lenient;
-    options.max_depth = max_depth;
-    run(target, [&](htxml::handler& h) { return htxml::parse_xml(markup, h, options); });
+    for(const htxml::node* at = &n; at; at = at->parent())
+        if(at == &doc.root())
+            return n;
+    throw nb::value_error("the node is not part of this document");
 }
 
-void parse_html(std::string_view markup, nb::handle target, std::size_t max_depth)
+nb::dict attributes_of(const htxml::node& n)
 {
-    htxml::html_options options;
-    options.max_depth = max_depth;
-    run(target, [&](htxml::handler& h) { return htxml::parse_html(markup, h, options); });
-}
-
-// bytes are UTF-8: decoding first reports invalid input as UnicodeDecodeError and keeps the offsets.
-nb::str decode(const nb::bytes& markup)
-{
-    return nb::str(markup.attr("decode")("utf-8"));
-}
-
-void parse_xml_bytes(const nb::bytes& markup, nb::handle target, bool lenient, std::size_t max_depth)
-{
-    const nb::str text = decode(markup);
-    parse_xml(nb::cast<std::string_view>(text), target, lenient, max_depth);
-}
-
-void parse_html_bytes(const nb::bytes& markup, nb::handle target, std::size_t max_depth)
-{
-    const nb::str text = decode(markup);
-    parse_html(nb::cast<std::string_view>(text), target, max_depth);
+    nb::dict out;
+    for(const auto& a : n.attributes())
+        out[nb::str(a.name().data(), a.name().size())] = nb::str(a.value().data(), a.value().size());
+    return out;
 }
 
 } // namespace
@@ -119,8 +125,6 @@ NB_MODULE(htxml_py, m)
         .value("SVG", htxml::ns::svg)
         .value("MATHML", htxml::ns::mathml)
         .value("OTHER", htxml::ns::other);
-
-    nb::enum_<htxml::format>(m, "Format").value("XML", htxml::format::xml).value("HTML", htxml::format::html);
 
     nb::class_<htxml::element>(m, "Element")
         .def_ro("name", &htxml::element::name)
@@ -141,22 +145,104 @@ NB_MODULE(htxml_py, m)
         .def_ro("inner_end", &htxml::source_range::inner_end)
         .def_ro("end", &htxml::source_range::end);
 
-    nb::class_<htxml::writer>(m, "Writer", nb::is_final(), "Serializes events back to XML or HTML.")
-        .def(nb::init<htxml::format>(), "format"_a)
+    nb::class_<htxml::writer>(m, "Writer", "Serializes events back to markup.")
         .def("getvalue", [](const htxml::writer& w) { return w.str(); })
         .def("__str__", [](const htxml::writer& w) { return w.str(); })
-        .def("start_element", &htxml::writer::start_element, "element"_a)
-        .def("end_element", &htxml::writer::end_element, "element"_a, "range"_a)
-        .def("text", &htxml::writer::text, "data"_a)
-        .def("cdata", &htxml::writer::cdata, "data"_a)
-        .def("comment", &htxml::writer::comment, "data"_a)
-        .def("doctype", &htxml::writer::doctype, "data"_a)
-        .def("processing_instruction", &htxml::writer::processing_instruction, "target"_a, "data"_a);
+        .def("on_start", &htxml::writer::on_start, "element"_a)
+        .def("on_end", &htxml::writer::on_end, "element"_a, "range"_a)
+        .def("on_text", &htxml::writer::on_text, "data"_a)
+        .def("on_cdata", &htxml::writer::on_cdata, "data"_a)
+        .def("on_comment", &htxml::writer::on_comment, "data"_a)
+        .def("on_doctype", &htxml::writer::on_doctype, "data"_a)
+        .def("on_instruction", &htxml::writer::on_instruction, "target"_a, "data"_a);
 
-    m.def("parse_xml", &parse_xml, "markup"_a, "handler"_a, nb::kw_only(), "lenient"_a = false, "max_depth"_a = 512,
-          "Parse XML, calling the methods of `handler`. Raises ParseError.");
-    m.def("parse_html", &parse_html, "markup"_a, "handler"_a, nb::kw_only(), "max_depth"_a = 512,
-          "Parse HTML, calling the methods of `handler`. Raises ParseError.");
-    m.def("parse_xml", &parse_xml_bytes, "markup"_a, "handler"_a, nb::kw_only(), "lenient"_a = false, "max_depth"_a = 512);
-    m.def("parse_html", &parse_html_bytes, "markup"_a, "handler"_a, nb::kw_only(), "max_depth"_a = 512);
+    nb::class_<htxml::xml_writer, htxml::writer>(m, "XmlWriter", nb::is_final()).def(nb::init<>());
+    nb::class_<htxml::html_writer, htxml::writer>(m, "HtmlWriter", nb::is_final()).def(nb::init<>());
+
+    nb::class_<py_xml_sax>(m, "XmlSax", "Parses XML, calling the on_* methods of a handler.")
+        .def("__init__", [](py_xml_sax* self, nb::handle markup, bool lenient, std::size_t max_depth) {
+            new(self) py_xml_sax{as_text(markup), lenient, max_depth};
+        }, "markup"_a, nb::kw_only(), "lenient"_a = false, "max_depth"_a = 512)
+        .def("parse", [](const py_xml_sax& self, nb::handle handler) {
+            const auto view = nb::cast<std::string_view>(self.markup);
+            run(handler, [&](htxml::sax_handler& h) {
+                return htxml::xml_sax(view).lenient(self.lenient).max_depth(self.max_depth).parse(h);
+            });
+        }, "handler"_a, "Raises ParseError.");
+
+    nb::class_<py_html_sax>(m, "HtmlSax", "Parses HTML, calling the on_* methods of a handler.")
+        .def("__init__", [](py_html_sax* self, nb::handle markup, std::size_t max_depth) {
+            new(self) py_html_sax{as_text(markup), max_depth};
+        }, "markup"_a, nb::kw_only(), "max_depth"_a = 512)
+        .def("parse", [](const py_html_sax& self, nb::handle handler) {
+            const auto view = nb::cast<std::string_view>(self.markup);
+            run(handler, [&](htxml::sax_handler& h) { return htxml::html_sax(view).max_depth(self.max_depth).parse(h); });
+        }, "handler"_a, "Raises ParseError.");
+
+    nb::enum_<htxml::node_type>(m, "NodeType")
+        .value("DOCUMENT", htxml::node_type::document)
+        .value("ELEMENT", htxml::node_type::element)
+        .value("TEXT", htxml::node_type::text)
+        .value("CDATA", htxml::node_type::cdata)
+        .value("COMMENT", htxml::node_type::comment)
+        .value("DOCTYPE", htxml::node_type::doctype)
+        .value("PROCESSING_INSTRUCTION", htxml::node_type::processing_instruction);
+
+    constexpr auto inside = nb::rv_policy::reference_internal;  // a node keeps its document alive
+    nb::class_<htxml::node>(m, "Node")
+        .def_prop_ro("type", &htxml::node::type)
+        .def_prop_ro("namespace", &htxml::node::space)
+        .def_prop_ro("namespace_uri", [](const htxml::node& n) { return std::string(n.namespace_uri()); })
+        .def_prop_ro("name", [](const htxml::node& n) { return std::string(n.name()); })
+        .def_prop_ro("value", [](const htxml::node& n) { return std::string(n.value()); })
+        .def_prop_ro("attributes", &attributes_of, "A new dict of the attributes, in document order.")
+        .def_prop_ro("parent", &htxml::node::parent, inside)
+        .def_prop_ro("children", [inside](nb::handle self) {
+            nb::list out;
+            for(htxml::node* c = nb::cast<htxml::node&>(self).first_child(); c; c = c->next_sibling())
+                out.append(nb::cast(c, inside, self));
+            return out;
+        })
+        .def("child", &htxml::node::child, "name"_a, inside)
+        .def("__repr__", [](const htxml::node& n) { return "<htxml.Node " + std::string(n.name()) + ">"; });
+
+    nb::class_<htxml::document>(m, "Document", "What XmlDocument and HtmlDocument share.")
+        .def_prop_ro("root", &htxml::document::root, inside)
+        .def_prop_ro("document_element", &htxml::document::document_element, inside)
+        .def("append_element", [](htxml::document& d, htxml::node& parent, std::string_view name) -> htxml::node& {
+            return d.append_element(attached(d, parent), name);
+        }, "parent"_a, "name"_a, inside)
+        .def("append_text", [](htxml::document& d, htxml::node& parent, std::string_view text) -> htxml::node& {
+            return d.append_text(attached(d, parent), text);
+        }, "parent"_a, "text"_a, inside)
+        .def("set_attribute", [](htxml::document& d, htxml::node& element, std::string_view name, std::string_view value) {
+            if(element.type() != htxml::node_type::element)
+                throw nb::value_error("only elements have attributes");
+            d.set_attribute(attached(d, element), name, value);
+        }, "element"_a, "name"_a, "value"_a)
+        .def("remove", [](htxml::document& d, htxml::node& child) { d.remove(attached(d, child)); }, "child"_a);
+
+    // Loaded once, in the constructor: loading again would invalidate the nodes Python still holds.
+    nb::class_<htxml::xml_document, htxml::document>(m, "XmlDocument", nb::is_final())
+        .def("__init__", [](htxml::xml_document* self, nb::handle markup, bool lenient, std::size_t max_depth,
+                            bool skip_blank_text) {
+            const nb::str text = as_text(markup);
+            htxml::xml_document doc;
+            doc.lenient(lenient).max_depth(max_depth).skip_blank_text(skip_blank_text);
+            raise_on_error(doc.load(nb::cast<std::string_view>(text)));
+            new(self) htxml::xml_document(std::move(doc));
+        }, "markup"_a, nb::kw_only(), "lenient"_a = false, "max_depth"_a = 512, "skip_blank_text"_a = false)
+        .def("to_string", [](const htxml::xml_document& d) { return d.to_string(); })
+        .def("__str__", [](const htxml::xml_document& d) { return d.to_string(); });
+
+    nb::class_<htxml::html_document, htxml::document>(m, "HtmlDocument", nb::is_final())
+        .def("__init__", [](htxml::html_document* self, nb::handle markup, std::size_t max_depth, bool skip_blank_text) {
+            const nb::str text = as_text(markup);
+            htxml::html_document doc;
+            doc.max_depth(max_depth).skip_blank_text(skip_blank_text);
+            raise_on_error(doc.load(nb::cast<std::string_view>(text)));
+            new(self) htxml::html_document(std::move(doc));
+        }, "markup"_a, nb::kw_only(), "max_depth"_a = 512, "skip_blank_text"_a = false)
+        .def("to_string", [](const htxml::html_document& d) { return d.to_string(); })
+        .def("__str__", [](const htxml::html_document& d) { return d.to_string(); });
 }

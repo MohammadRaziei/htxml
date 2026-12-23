@@ -4,7 +4,7 @@
 static std::string html(std::string_view in)
 {
     dump d;
-    const auto r = htxml::parse_html(in, d);
+    const auto r = htxml::html_sax(in).parse(d);
     return r ? d.out : "error: " + r.error.message;
 }
 
@@ -25,8 +25,6 @@ TEST_CASE("html")
     CHECK(html("<svg><style><![CDATA[a<b]]></style><a/></svg><div/>x") == std::string("s:svg[s:style[\"a<b\"]s:a[]]h:div[\"x\"]"));
     CHECK(html("<math><annotation-xml encoding='text/HTML'><div></div></annotation-xml></math>") == std::string("m:math[m:annotation-xml{encoding=text/HTML;}[h:div[]]]"));
 
-    htxml::html_options shallow;
-    shallow.max_depth = 1;
     dump d;
-    CHECK(!htxml::parse_html("<div><div>", d, shallow));
+    CHECK(!htxml::html_sax("<div><div>").max_depth(1).parse(d));
 }

@@ -1,8 +1,9 @@
 #include "htxml/reader.h"
 
-#include "entities.h"
-#include "namespaces.h"
-#include "scanner.h"
+#include "common/entities.h"
+#include "common/namespaces.h"
+#include "common/scanner.h"
+#include "xml/lexer.h"
 
 #include <algorithm>
 #include <cstring>
@@ -10,39 +11,12 @@
 namespace htxml {
 namespace {
 
+using detail::has;
+using detail::name_end;
+using detail::skip_space;
+
 constexpr std::size_t npos = std::string_view::npos;
 constexpr std::size_t text_chunk = 64 * 1024;  ///< longer unfinished text is delivered in pieces
-
-struct char_table {
-    bool name_start[256] = {};
-    bool name[256] = {};
-    constexpr char_table()
-    {
-        for(int c = 0; c < 256; ++c) {
-            name_start[c] = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_' || c == ':' || c >= 0x80;
-            name[c] = name_start[c] || (c >= '0' && c <= '9') || c == '-' || c == '.';
-        }
-    }
-};
-constexpr char_table chars;
-
-std::size_t name_end(std::string_view in, std::size_t pos, std::size_t end) noexcept
-{
-    if(pos >= end || !chars.name_start[static_cast<unsigned char>(in[pos])])
-        return pos;
-    while(++pos < end && chars.name[static_cast<unsigned char>(in[pos])]) {
-    }
-    return pos;
-}
-
-std::size_t skip_space(std::string_view in, std::size_t pos, std::size_t end) noexcept
-{
-    while(pos < end && detail::is_space(in[pos]))
-        ++pos;
-    return pos;
-}
-
-bool has(std::string_view in, char c) noexcept { return !in.empty() && std::memchr(in.data(), c, in.size()); }
 
 bool only_space(std::string_view in) noexcept { return skip_space(in, 0, in.size()) == in.size(); }
 
@@ -242,14 +216,14 @@ event xml_reader::text_token(std::size_t end)
     event e;
     e.type = event_type::text;
     if(!has(raw, '&') && !has(raw, '\r')) {
-        e.data = raw;  // nothing to change: no copy
+        e.value = raw;  // nothing to change: no copy
         return e;
     }
     m_text.clear();
     std::size_t at = 0;
     if(!decode(raw, false, m_text, at))
         return fail(start + at, "unknown or malformed entity");
-    e.data = m_text;
+    e.value = m_text;
     return e;
 }
 
@@ -263,7 +237,7 @@ event xml_reader::markup_token(std::size_t end)
     if(token.substr(0, 4) == "<!--") {
         consume(end);
         e.type = event_type::comment;
-        e.data = token.substr(4, token.size() - 7);
+        e.value = token.substr(4, token.size() - 7);
         return e;
     }
     if(token.substr(0, 9) == "<![CDATA[") {
@@ -271,17 +245,17 @@ event xml_reader::markup_token(std::size_t end)
             return fail(start, "CDATA outside the root element");
         consume(end);
         e.type = event_type::cdata;
-        e.data = token.substr(9, token.size() - 12);
-        if(has(e.data, '\r')) {
-            m_text = detail::normalize_newlines(e.data);
-            e.data = m_text;
+        e.value = token.substr(9, token.size() - 12);
+        if(has(e.value, '\r')) {
+            m_text = detail::normalize_newlines(e.value);
+            e.value = m_text;
         }
         return e;
     }
     if(token.substr(0, 9) == "<!DOCTYPE") {
         consume(end);
         e.type = event_type::doctype;
-        e.data = token.substr(9, token.size() - 10);
+        e.value = token.substr(9, token.size() - 10);
         return e;
     }
     if(token.substr(0, 2) == "<?") {
@@ -294,7 +268,7 @@ event xml_reader::markup_token(std::size_t end)
             return {};
         const std::size_t data = skip_space(token, target_end, token.size() - 2);
         e.type = event_type::processing_instruction;
-        e.data = token.substr(data, token.size() - 2 - data);
+        e.value = token.substr(data, token.size() - 2 - data);
         return e;
     }
     return start_tag(end);

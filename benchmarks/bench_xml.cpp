@@ -41,12 +41,36 @@ static void measure(const char* title, const std::string& xml)
         while(const auto e = reader.next())
             last = e.type;
     });
-    htxml::handler ignore;
-    run("htxml parse_xml (old)", xml.size(), [&] { htxml::parse_xml(xml, ignore); });
-    run("pugixml load_buffer (DOM)", xml.size(), [&] {
+    htxml::sax_handler ignore;
+    run("htxml xml_sax", xml.size(), [&] { htxml::xml_sax(xml).parse(ignore); });
+    std::puts("  -- DOM --");
+    run("htxml load", xml.size(), [&] {
+        htxml::xml_document doc;
+        doc.load(xml);
+    });
+    run("htxml load_view", xml.size(), [&] {
+        htxml::xml_document doc;
+        doc.load_view(xml);
+    });
+    htxml::xml_document reused;
+    reused.skip_blank_text();
+    run("htxml view, reused, no blanks", xml.size(), [&] { reused.load_view(xml); });
+    run("pugixml load_buffer", xml.size(), [&] {
         pugi::xml_document doc;
         doc.load_buffer(xml.data(), xml.size());
     });
+    // In place modifies its input, so each run needs a fresh copy, made outside the timer.
+    double best = 1e9;
+    for(int i = 0; i < 9; ++i) {
+        std::string copy = xml;
+        const auto start = std::chrono::steady_clock::now();
+        {
+            pugi::xml_document doc;
+            doc.load_buffer_inplace(copy.data(), copy.size());
+        }
+        best = std::min(best, std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count());
+    }
+    std::printf("  %-28s %7.0f MB/s\n", "pugixml load_buffer_inplace", double(xml.size()) / best / 1e6);
 }
 
 int main()
