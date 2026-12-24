@@ -26,7 +26,7 @@ static void measure(const char* title, const std::string& xml)
     run("htxml reader, whole input", xml.size(), [&] {
         htxml::xml_reader reader(xml);
         while(const auto e = reader.next())
-            last = e.type;
+            last = e.type();
         if(!reader.result())
             std::puts("error");
     });
@@ -35,11 +35,11 @@ static void measure(const char* title, const std::string& xml)
         for(std::size_t at = 0; at < xml.size(); at += 65536) {
             reader.feed(std::string_view(xml).substr(at, 65536));
             while(const auto e = reader.next())
-                last = e.type;
+                last = e.type();
         }
         reader.finish();
         while(const auto e = reader.next())
-            last = e.type;
+            last = e.type();
     });
     htxml::sax_handler ignore;
     run("htxml xml_sax", xml.size(), [&] { htxml::xml_sax(xml).parse(ignore); });

@@ -159,21 +159,21 @@ void writer::on_start(const element& e)
 
     bool needs_xlink = false;
     if(xml) {
-        for(const auto& a : e.attributes)
-            if(a.name.size() > 6 && a.name.compare(0, 6, "xmlns:") == 0 && !a.value.empty())
-                self.prefixes.push_back(a.name.substr(6));
-        for(const auto& a : e.attributes)
-            needs_xlink = needs_xlink || (a.name.compare(0, 6, "xlink:") == 0 && !declared("xlink", self));
+        for(const auto& a : e.attributes())
+            if(a.name().size() > 6 && a.name().compare(0, 6, "xmlns:") == 0 && !a.value().empty())
+                self.prefixes.emplace_back(a.name().substr(6));
+        for(const auto& a : e.attributes())
+            needs_xlink = needs_xlink || (a.name().compare(0, 6, "xlink:") == 0 && !declared("xlink", self));
         if(needs_xlink)
             self.prefixes.push_back("xlink");
     }
-    self.name = xml ? safe_name(e.name, self) : e.name;
+    self.name = xml ? safe_name(e.name(), self) : std::string(e.name());
 
     m_out += '<';
     m_out += self.name;
     std::set<std::string> written;
-    const auto put = [&](const std::string& name, std::string_view value) {
-        if(xml && !written.insert(name).second)
+    const auto put = [&](std::string_view name, std::string_view value) {
+        if(xml && !written.insert(std::string(name)).second)
             return;  // two names became one
         m_out += ' ';
         m_out += name;
@@ -181,31 +181,31 @@ void writer::on_start(const element& e)
         escape(m_out, value, true);
         m_out += '"';
     };
-    for(const auto& a : e.attributes) {
+    for(const auto& a : e.attributes()) {
         if(!xml) {
-            put(a.name, a.value);
+            put(a.name(), a.value());
             continue;
         }
-        const auto value = xml_chars(a.value);
-        if(a.name == "xmlns") {
+        const auto value = xml_chars(a.value());
+        if(a.name() == "xmlns") {
             self.default_uri = value;
-            put(a.name, value);
-        } else if(a.name.size() > 6 && a.name.compare(0, 6, "xmlns:") == 0 && !value.empty()) {
-            put("xmlns:" + ncname(std::string_view(a.name).substr(6)), value);
+            put(a.name(), value);
+        } else if(a.name().size() > 6 && a.name().compare(0, 6, "xmlns:") == 0 && !value.empty()) {
+            put("xmlns:" + ncname(std::string_view(a.name()).substr(6)), value);
         } else {
-            put(safe_name(a.name, self), value);
+            put(safe_name(a.name(), self), value);
         }
     }
     if(needs_xlink)
         put("xmlns:xlink", xlink_uri);
     // HTML input declares nothing: XML needs the namespace to be written out.
-    if(xml && !e.find_attribute("xmlns") && self.name.find(':') == std::string::npos && e.namespace_uri != self.default_uri) {
-        self.default_uri = e.namespace_uri;
+    if(xml && !e.attribute("xmlns") && self.name.find(':') == std::string::npos && e.namespace_uri() != self.default_uri) {
+        self.default_uri = e.namespace_uri();
         put("xmlns", self.default_uri);
     }
 
-    self.raw_text = !xml && e.space == ns::html
-        && detail::one_of(e.name, {"script", "style", "xmp", "iframe", "noembed", "noframes"});
+    self.raw_text = !xml && e.space() == ns::html
+        && detail::one_of(e.name(), {"script", "style", "xmp", "iframe", "noembed", "noframes"});
     m_open.push_back(std::move(self));
     m_pending = true;
 }
@@ -217,9 +217,9 @@ void writer::on_end(const element& e, const source_range&)
     const std::string name = std::move(m_open.back().name);
     m_open.pop_back();
     if(empty) {
-        if(m_format == format::html && e.space == ns::html) {
+        if(m_format == format::html && e.space() == ns::html) {
             m_out += '>';
-            if(detail::is_void_element(e.name))
+            if(detail::is_void_element(e.name()))
                 return;
         } else {
             m_out += "/>";

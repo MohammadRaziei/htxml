@@ -3,6 +3,8 @@
 #include <nanobind/stl/string_view.h>
 
 #include <memory>
+#include <utility>
+#include <vector>
 
 #include "htxml/htxml.h"
 
@@ -10,6 +12,46 @@ namespace nb = nanobind;
 using namespace nb::literals;
 
 namespace {
+
+using pairs = std::vector<std::pair<std::string, std::string>>;
+
+pairs copy_of(htxml::attribute_list attributes)
+{
+    pairs out;
+    for(const auto& a : attributes)
+        out.emplace_back(a.name(), a.value());
+    return out;
+}
+
+nb::dict dict_of(const pairs& attributes)
+{
+    nb::dict out;
+    for(const auto& [name, value] : attributes)
+        out[nb::str(name.data(), name.size())] = nb::str(value.data(), value.size());
+    return out;
+}
+
+/// A copy of htxml::element, which Python may keep.
+struct py_element {
+    std::string name, namespace_uri;
+    htxml::ns space;
+    pairs attributes;
+};
+
+py_element copy_of(const htxml::element& e)
+{
+    return {std::string(e.name()), std::string(e.namespace_uri()), e.space(), copy_of(e.attributes())};
+}
+
+/// Calls `use` with `e` as an htxml::element.
+template<class Use>
+void as_element(const py_element& e, Use&& use)
+{
+    std::vector<htxml::attribute> views;
+    for(const auto& [name, value] : e.attributes)
+        views.emplace_back(name, value);
+    use(htxml::element(e.name, e.space, e.namespace_uri, {views.data(), views.size()}));
+}
 
 /// Forwards events to the methods a Python object has; a missing method means "not interested".
 class python_handler final : public htxml::sax_handler {
@@ -24,12 +66,12 @@ public:
     void on_start(const htxml::element& e) override
     {
         if(!m_start.is_none())
-            m_start(nb::cast(e, nb::rv_policy::copy));
+            m_start(nb::cast(copy_of(e)));
     }
     void on_end(const htxml::element& e, const htxml::source_range& r) override
     {
         if(!m_end.is_none())
-            m_end(nb::cast(e, nb::rv_policy::copy), nb::cast(r, nb::rv_policy::copy));
+            m_end(nb::cast(copy_of(e)), nb::cast(r, nb::rv_policy::copy));
     }
     void on_text(std::string_view data) override { call(m_text, data); }
     void on_cdata(std::string_view data) override { call(m_cdata.is_none() ? m_text : m_cdata, data); }
@@ -111,7 +153,7 @@ struct py_event {
     htxml::event_type type;
     std::string name, value, namespace_uri;
     htxml::ns space;
-    std::vector<htxml::attribute> attributes;
+    pairs attributes;
     std::size_t begin, end;
 };
 
@@ -122,10 +164,8 @@ py_event next_event(py_reader& self)
         raise_on_error(self.reader->result());
         throw nb::stop_iteration();
     }
-    py_event out{e.type, std::string(e.name), std::string(e.value), std::string(e.namespace_uri), e.space, {},
-                 e.range.begin, e.range.end};
-    for(auto a = e.begin_attributes(); a != e.end_attributes(); ++a)
-        out.attributes.push_back({std::string(a->name), std::string(a->value)});
+    py_event out{e.type(), std::string(e.name()), std::string(e.value()), std::string(e.namespace_uri()), e.space(),
+                 copy_of(e.attributes()), e.range().begin, e.range().end};
     return out;
 }
 
@@ -157,18 +197,16 @@ NB_MODULE(htxml_py, m)
         .value("MATHML", htxml::ns::mathml)
         .value("OTHER", htxml::ns::other);
 
-    nb::class_<htxml::element>(m, "Element")
-        .def_ro("name", &htxml::element::name)
-        .def_ro("namespace", &htxml::element::space)
-        .def_ro("namespace_uri", &htxml::element::namespace_uri)
-        .def_prop_ro("local_name", [](const htxml::element& e) { return std::string(e.local_name()); })
-        .def_prop_ro("attributes", [](const htxml::element& e) {
-            nb::dict out;
-            for(const auto& a : e.attributes)
-                out[nb::str(a.name.c_str(), a.name.size())] = nb::str(a.value.c_str(), a.value.size());
-            return out;
-        }, "A new dict of the attributes, in document order.")
-        .def("__repr__", [](const htxml::element& e) { return "<htxml.Element " + e.name + ">"; });
+    nb::class_<py_element>(m, "Element")
+        .def_ro("name", &py_element::name)
+        .def_ro("namespace", &py_element::space)
+        .def_ro("namespace_uri", &py_element::namespace_uri)
+        .def_prop_ro("local_name", [](const py_element& e) {
+            return std::string(htxml::element(e.name, e.space, e.namespace_uri).local_name());
+        })
+        .def_prop_ro("attributes", [](const py_element& e) { return dict_of(e.attributes); },
+                     "A new dict of the attributes, in document order.")
+        .def("__repr__", [](const py_element& e) { return "<htxml.Element " + e.name + ">"; });
 
     nb::class_<htxml::source_range>(m, "SourceRange", "UTF-8 byte offsets of an element in the input.")
         .def_ro("begin", &htxml::source_range::begin)
@@ -179,8 +217,12 @@ NB_MODULE(htxml_py, m)
     nb::class_<htxml::writer>(m, "Writer", "Serializes events back to markup.")
         .def("getvalue", [](const htxml::writer& w) { return w.str(); })
         .def("__str__", [](const htxml::writer& w) { return w.str(); })
-        .def("on_start", &htxml::writer::on_start, "element"_a)
-        .def("on_end", &htxml::writer::on_end, "element"_a, "range"_a)
+        .def("on_start", [](htxml::writer& w, const py_element& e) {
+            as_element(e, [&](const htxml::element& view) { w.on_start(view); });
+        }, "element"_a)
+        .def("on_end", [](htxml::writer& w, const py_element& e, const htxml::source_range& r) {
+            as_element(e, [&](const htxml::element& view) { w.on_end(view, r); });
+        }, "element"_a, "range"_a)
         .def("on_text", &htxml::writer::on_text, "data"_a)
         .def("on_cdata", &htxml::writer::on_cdata, "data"_a)
         .def("on_comment", &htxml::writer::on_comment, "data"_a)
@@ -227,12 +269,7 @@ NB_MODULE(htxml_py, m)
         .def_ro("namespace_uri", &py_event::namespace_uri)
         .def_ro("begin", &py_event::begin)
         .def_ro("end", &py_event::end, "Set on END_ELEMENT.")
-        .def_prop_ro("attributes", [](const py_event& e) {
-            nb::dict out;
-            for(const auto& a : e.attributes)
-                out[nb::str(a.name.c_str(), a.name.size())] = nb::str(a.value.c_str(), a.value.size());
-            return out;
-        });
+        .def_prop_ro("attributes", [](const py_event& e) { return dict_of(e.attributes); });
 
     nb::class_<py_reader>(m, "XmlReader",
                           "Pull events from XML. Give the whole markup, or feed() it in pieces and call finish().")

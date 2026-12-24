@@ -3,30 +3,33 @@
 #include "types.h"
 
 #include <utility>
+#include <vector>
 
 namespace htxml {
 
 enum class event_type { none, start_element, end_element, text, cdata, comment, doctype, processing_instruction };
 
-struct attribute_view {
-    std::string_view name;
-    std::string_view value;
-};
+/// One step of a document. Its views are valid until the next call of next() or feed().
+class event {
+public:
+    event_type type() const noexcept { return m_type; }
+    std::string_view name() const noexcept { return m_name; }    ///< element name, or instruction target
+    std::string_view value() const noexcept { return m_value; }  ///< text, CDATA, comment, DOCTYPE or instruction data
+    ns space() const noexcept { return m_space; }
+    std::string_view namespace_uri() const noexcept { return m_uri; }
+    attribute_list attributes() const noexcept { return m_attributes; }  ///< of start_element
+    const htxml::attribute* attribute(std::string_view name) const noexcept { return m_attributes.find(name); }
+    /// Complete for end_element; begin and inner_begin for start_element.
+    const source_range& range() const noexcept { return m_range; }
+    explicit operator bool() const noexcept { return m_type != event_type::none; }
 
-/// One step of a document. The views are valid until the next call of next() or feed().
-struct event {
-    event_type type = event_type::none;
-    std::string_view name;           ///< element name, or processing instruction target
-    std::string_view value;          ///< text, CDATA, comment, DOCTYPE or instruction data
-    std::string_view namespace_uri;  ///< of an element
-    ns space = ns::none;             ///< of an element
-    const attribute_view* attributes = nullptr;
-    std::size_t attribute_count = 0;
-    source_range range;              ///< complete for end_element; begin/inner_begin for start_element
-
-    explicit operator bool() const noexcept { return type != event_type::none; }
-    const attribute_view* begin_attributes() const noexcept { return attributes; }
-    const attribute_view* end_attributes() const noexcept { return attributes + attribute_count; }
+private:
+    friend class xml_reader;
+    std::string_view m_name, m_value, m_uri;
+    attribute_list m_attributes;
+    source_range m_range;
+    event_type m_type = event_type::none;
+    ns m_space = ns::none;
 };
 
 /// A pull reader for XML, strict unless lenient(). Give it the whole document, or feed() it piece by piece:
@@ -103,7 +106,7 @@ private:
     std::string m_text;   ///< decoded text or attribute values
     std::vector<element_record> m_stack;
     std::vector<binding> m_bindings;
-    std::vector<attribute_view> m_attributes;
+    std::vector<htxml::attribute> m_attributes;
     std::vector<std::pair<std::size_t, std::size_t>> m_decoded;  ///< attribute values that live in m_text
 
     std::size_t m_pending_bindings = 0, m_pending_arena = 0;  ///< sizes before the tag being read

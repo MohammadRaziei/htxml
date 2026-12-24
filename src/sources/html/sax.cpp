@@ -2,6 +2,7 @@
 
 #include "common/entities.h"
 #include "html/foreign.h"
+#include "html/tag.h"
 #include "common/html_rules.h"
 #include "common/namespaces.h"
 #include "common/scanner.h"
@@ -15,14 +16,14 @@ using detail::one_of;
 using detail::scanner;
 
 struct frame {
-    element node;
+    detail::tag node;
     source_range range;
 };
 
 bool is_heading(std::string_view n) noexcept { return n.size() == 2 && n[0] == 'h' && n[1] >= '1' && n[1] <= '6'; }
 
 /// An implied end tag never reaches past one of these.
-bool is_scope_boundary(const element& e) noexcept
+bool is_scope_boundary(const detail::tag& e) noexcept
 {
     return e.space != ns::html
         || one_of(e.name, {"html", "table", "td", "th", "template", "button", "object", "caption", "marquee"});
@@ -76,7 +77,7 @@ private:
     }
 
     bool in_foreign() const noexcept { return !m_stack.empty() && m_stack.back().node.space != ns::html; }
-    const element* current() const noexcept { return m_stack.empty() ? nullptr : &m_stack.back().node; }
+    const detail::tag* current() const noexcept { return m_stack.empty() ? nullptr : &m_stack.back().node; }
 
     // Leaves SVG/MathML content: close up to the nearest HTML element or integration point.
     void break_out(std::size_t at)
@@ -129,7 +130,7 @@ private:
     }
 
     /// Reads attributes and the closing '>'. False when the input ends inside the tag.
-    bool attributes(std::vector<attribute>& out, bool& self_closing)
+    bool attributes(std::vector<detail::tag::owned_attribute>& out, bool& self_closing)
     {
         std::set<std::string> seen;
         for(;;) {
@@ -173,7 +174,7 @@ private:
                        std::size_t at)
     {
         for(std::size_t i = m_stack.size(); i-- > 0;) {
-            const element& e = m_stack[i].node;
+            const detail::tag& e = m_stack[i].node;
             if(e.space == ns::html && one_of(e.name, names)) {
                 while(m_stack.size() > i)
                     close(at, at);
@@ -215,7 +216,7 @@ private:
     void close_table_part(std::initializer_list<std::string_view> names, std::size_t at)
     {
         for(std::size_t i = m_stack.size(); i-- > 0;) {
-            const element& e = m_stack[i].node;
+            const detail::tag& e = m_stack[i].node;
             if(e.space != ns::html || e.name == "table")
                 return;
             if(one_of(e.name, names)) {
@@ -230,7 +231,7 @@ private:
     {
         const auto begin = m_in.pos;
         ++m_in.pos;  // '<'
-        element node;
+        detail::tag node;
         node.name = read_tag_name();
         bool self_closing = false;
         if(!attributes(node.attributes, self_closing))
@@ -283,7 +284,7 @@ private:
             m_out.on_text(escapable ? decode(raw) : detail::normalize_newlines(raw));
     }
 
-    void open(element node, std::size_t begin, bool closed)
+    void open(detail::tag node, std::size_t begin, bool closed)
     {
         if(m_stack.size() >= m_max_depth) {
             m_result = detail::make_error(m_in.input, begin, "nesting is too deep");
@@ -292,7 +293,10 @@ private:
         source_range range;
         range.begin = begin;
         range.inner_begin = m_in.pos;
-        m_out.on_start(node);
+        m_views.clear();
+        for(const auto& a : node.attributes)
+            m_views.emplace_back(a.name, a.value);
+        m_out.on_start({node.name, node.space, node.namespace_uri, {m_views.data(), m_views.size()}});
         m_stack.push_back({std::move(node), range});
         if(closed)
             close(m_in.pos, m_in.pos);
@@ -316,7 +320,7 @@ private:
                 break;
         }
         if(name == "br" || name == "p") {  // browsers turn </br> into <br> and a lone </p> into <p></p>
-            element node;
+            detail::tag node;
             node.name = name;
             node.space = ns::html;
             node.namespace_uri = detail::html_uri;
@@ -329,7 +333,7 @@ private:
         frame& f = m_stack.back();
         f.range.inner_end = inner_end;
         f.range.end = end;
-        m_out.on_end(f.node, f.range);
+        m_out.on_end({f.node.name, f.node.space, f.node.namespace_uri}, f.range);
         m_stack.pop_back();
     }
 
@@ -338,6 +342,7 @@ private:
     const std::size_t m_max_depth;
     parse_result m_result;
     std::vector<frame> m_stack;
+    std::vector<attribute> m_views;  ///< of the tag being reported
 };
 
 } // namespace

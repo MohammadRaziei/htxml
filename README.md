@@ -12,6 +12,8 @@ Pick the class that fits the job. XML and HTML use the same names.
 | Output | `xml_writer` | `html_writer` |
 
 Errors are always a `parse_result` with a message, line and column.
+`element`, `event` and `node` share their accessors: `name()`, `space()`, `namespace_uri()`, `attributes()`.
+What a handler or a reader gives you are views: copy what must outlive the callback or the next event.
 
 ## Document
 
@@ -40,8 +42,8 @@ Both derive from `htxml::document`, so code that walks or edits a tree takes eit
 ```cpp
 struct links : htxml::sax_handler {
     void on_start(const htxml::element& e) override {
-        if (const auto* href = e.find_attribute("href"))
-            std::cout << *href << '\n';
+        if (const auto* href = e.attribute("href"))
+            std::cout << href->value() << '\n';
     }
 };
 

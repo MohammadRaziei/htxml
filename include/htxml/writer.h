@@ -2,6 +2,8 @@
 
 #include "sax_handler.h"
 
+#include <vector>
+
 namespace htxml {
 
 enum class format { xml, html };

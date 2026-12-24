@@ -68,8 +68,8 @@ bool xml_reader::lenient_token(event& out)
         if(!m_stack.empty()) {  // outside the root it is dropped
             m_text.clear();
             decode_lenient(rest.substr(0, size), false, m_text);
-            out.type = event_type::text;
-            out.value = m_text;
+            out.m_type = event_type::text;
+            out.m_value = m_text;
         }
         return true;
     }
@@ -90,14 +90,14 @@ bool xml_reader::lenient_token(event& out)
     if(starts("<!--")) {
         if(!until(4, "-->"))
             return false;
-        out.type = event_type::comment;
-        out.value = body;
+        out.m_type = event_type::comment;
+        out.m_value = body;
     } else if(starts("<![CDATA[")) {
         if(!until(9, "]]>"))
             return false;
         m_text = detail::normalize_newlines(body);
-        out.type = event_type::cdata;
-        out.value = m_text;
+        out.m_type = event_type::cdata;
+        out.m_value = m_text;
     } else if(starts("<!DOCTYPE")) {
         int depth = 0;
         char quote = 0;
@@ -119,8 +119,8 @@ bool xml_reader::lenient_token(event& out)
         if(i == rest.size() && !m_finished)
             return false;
         consume(m_pos + std::min(i + 1, rest.size()));
-        out.type = event_type::doctype;
-        out.value = rest.substr(9, i - 9);
+        out.m_type = event_type::doctype;
+        out.m_value = rest.substr(9, i - 9);
     } else if(starts("<?")) {
         const std::size_t target_end = detail::name_end(rest, 2, rest.size());
         const std::size_t data = detail::skip_space(rest, target_end, rest.size());
@@ -128,9 +128,9 @@ bool xml_reader::lenient_token(event& out)
             return false;
         const auto target = rest.substr(2, target_end - 2);
         if(!target.empty() && target != "xml") {
-            out.type = event_type::processing_instruction;
-            out.name = target;
-            out.value = body;
+            out.m_type = event_type::processing_instruction;
+            out.m_name = target;
+            out.m_value = body;
         }
     } else if(starts("</")) {
         const auto at = rest.find('>', std::max<std::size_t>(m_scan, 2));
@@ -227,7 +227,7 @@ bool xml_reader::lenient_start_tag(event& out)
             }
         }
         const bool repeated = std::any_of(m_attributes.begin(), m_attributes.end(),
-                                          [&](const attribute_view& a) { return a.name == key; });
+                                          [&](const htxml::attribute& a) { return a.name() == key; });
         if(repeated)
             continue;
         const std::size_t offset = m_text.size();
@@ -242,22 +242,22 @@ bool xml_reader::lenient_start_tag(event& out)
         return true;
     }
     for(const auto& [index, offset] : m_decoded)
-        m_attributes[index].value = std::string_view(m_text.data() + offset, m_attributes[index].value.size());
+        m_attributes[index] = {m_attributes[index].name(), std::string_view(m_text.data() + offset, m_attributes[index].value().size())};
 
     m_pending_bindings = m_bindings.size();
     m_pending_arena = m_arena.size();
     bool declares_default = false;
     for(const auto& a : m_attributes) {
         std::string_view prefix;
-        if(a.name.size() > 6 && a.name.compare(0, 6, "xmlns:") == 0)
-            prefix = a.name.substr(6);
-        else if(a.name != "xmlns")
+        if(a.name().size() > 6 && a.name().compare(0, 6, "xmlns:") == 0)
+            prefix = a.name().substr(6);
+        else if(a.name() != "xmlns")
             continue;
-        declares_default = declares_default || a.name == "xmlns";
-        binding b{m_arena.size(), prefix.size(), 0, a.value.size()};
+        declares_default = declares_default || a.name() == "xmlns";
+        binding b{m_arena.size(), prefix.size(), 0, a.value().size()};
         m_arena += prefix;
         b.uri_offset = m_arena.size();
-        m_arena += a.value;
+        m_arena += a.value();
         m_bindings.push_back(b);
     }
     const auto colon = name.find(':');

@@ -11,12 +11,12 @@ struct dump : htxml::sax_handler {
     void on_start(const htxml::element& e) override
     {
         static constexpr const char* spaces[] = {"", "h:", "s:", "m:", "o:"};
-        out += spaces[static_cast<int>(e.space)];
-        out += e.name;
-        if(!e.attributes.empty()) {
+        out += spaces[static_cast<int>(e.space())];
+        out += e.name();
+        if(!e.attributes().empty()) {
             out += '{';
-            for(const auto& a : e.attributes)
-                out += a.name + '=' + a.value + ';';
+            for(const auto& a : e.attributes())
+                out += std::string(a.name()) + '=' + std::string(a.value()) + ';';
             out += '}';
         }
         out += '[';

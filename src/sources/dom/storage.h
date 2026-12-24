@@ -3,6 +3,7 @@
 #include "htxml/document.h"
 
 #include <algorithm>
+#include <vector>
 
 namespace htxml {
 

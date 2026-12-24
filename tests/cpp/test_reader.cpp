@@ -11,14 +11,14 @@ struct record : htxml::sax_handler {
     std::string out;
     void on_start(const htxml::element& e) override
     {
-        out += '<' + e.name + '|' + e.namespace_uri;
-        for(const auto& a : e.attributes)
-            out += ' ' + a.name + '=' + a.value;
+        out += '<' + std::string(e.name()) + '|' + std::string(e.namespace_uri());
+        for(const auto& a : e.attributes())
+            out += ' ' + std::string(a.name()) + '=' + std::string(a.value());
         out += '>';
     }
     void on_end(const htxml::element& e, const htxml::source_range& r) override
     {
-        out += "</" + e.name + ' ' + std::to_string(r.begin) + ':' + std::to_string(r.inner_begin) + ':'
+        out += "</" + std::string(e.name()) + ' ' + std::to_string(r.begin) + ':' + std::to_string(r.inner_begin) + ':'
             + std::to_string(r.inner_end) + ':' + std::to_string(r.end) + '>';
     }
     void on_text(std::string_view t) override { out += 't' + std::string(t); }
@@ -34,19 +34,14 @@ struct record : htxml::sax_handler {
 void forward(const htxml::event& e, record& to)
 {
     using htxml::event_type;
-    htxml::element node;
-    node.name = e.name;
-    node.namespace_uri = e.namespace_uri;
-    for(auto a = e.begin_attributes(); a != e.end_attributes(); ++a)
-        node.attributes.push_back({std::string(a->name), std::string(a->value)});
-    switch(e.type) {
-    case event_type::start_element: to.on_start(node); break;
-    case event_type::end_element: to.on_end(node, e.range); break;
-    case event_type::text: to.on_text(e.value); break;
-    case event_type::cdata: to.on_cdata(e.value); break;
-    case event_type::comment: to.on_comment(e.value); break;
-    case event_type::doctype: to.on_doctype(e.value); break;
-    case event_type::processing_instruction: to.on_instruction(e.name, e.value); break;
+    switch(e.type()) {
+    case event_type::start_element: to.on_start({e.name(), e.space(), e.namespace_uri(), e.attributes()}); break;
+    case event_type::end_element: to.on_end({e.name(), e.space(), e.namespace_uri()}, e.range()); break;
+    case event_type::text: to.on_text(e.value()); break;
+    case event_type::cdata: to.on_cdata(e.value()); break;
+    case event_type::comment: to.on_comment(e.value()); break;
+    case event_type::doctype: to.on_doctype(e.value()); break;
+    case event_type::processing_instruction: to.on_instruction(e.name(), e.value()); break;
     case event_type::none: break;
     }
 }
@@ -157,10 +152,10 @@ TEST_CASE("long text is not cut inside a UTF-8 character")
     for(int i = 0; i < 200000; ++i) {
         reader.feed(std::string(1, "\xd8\xa7"[i % 2]));
         while(const auto e = reader.next()) {
-            if(e.type != htxml::event_type::text)
+            if(e.type() != htxml::event_type::text)
                 continue;
-            REQUIRE((static_cast<unsigned char>(e.value.back()) != 0xd8));
-            bytes += e.value.size();
+            REQUIRE((static_cast<unsigned char>(e.value().back()) != 0xd8));
+            bytes += e.value().size();
         }
     }
     CHECK(bytes > 100000u);
@@ -173,8 +168,8 @@ TEST_CASE("long text arrives in pieces without breaking references")
     std::size_t events = 0;
     const auto drain = [&] {
         while(const auto e = reader.next())
-            if(e.type == htxml::event_type::text) {
-                text += e.value;
+            if(e.type() == htxml::event_type::text) {
+                text += e.value();
                 ++events;
             }
     };

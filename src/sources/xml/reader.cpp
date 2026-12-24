@@ -240,16 +240,16 @@ event xml_reader::text_token(std::size_t end)
         return {};
     }
     event e;
-    e.type = event_type::text;
+    e.m_type = event_type::text;
     if(!has(raw, '&') && !has(raw, '\r')) {
-        e.value = raw;  // nothing to change: no copy
+        e.m_value = raw;  // nothing to change: no copy
         return e;
     }
     m_text.clear();
     std::size_t at = 0;
     if(!decode(raw, false, m_text, at))
         return fail(start + at, "unknown or malformed entity");
-    e.value = m_text;
+    e.m_value = m_text;
     return e;
 }
 
@@ -262,26 +262,26 @@ event xml_reader::markup_token(std::size_t end)
         return end_tag(end);
     if(token.substr(0, 4) == "<!--") {
         consume(end);
-        e.type = event_type::comment;
-        e.value = token.substr(4, token.size() - 7);
+        e.m_type = event_type::comment;
+        e.m_value = token.substr(4, token.size() - 7);
         return e;
     }
     if(token.substr(0, 9) == "<![CDATA[") {
         if(m_stack.empty())
             return fail(start, "CDATA outside the root element");
         consume(end);
-        e.type = event_type::cdata;
-        e.value = token.substr(9, token.size() - 12);
-        if(has(e.value, '\r')) {
-            m_text = detail::normalize_newlines(e.value);
-            e.value = m_text;
+        e.m_type = event_type::cdata;
+        e.m_value = token.substr(9, token.size() - 12);
+        if(has(e.m_value, '\r')) {
+            m_text = detail::normalize_newlines(e.m_value);
+            e.m_value = m_text;
         }
         return e;
     }
     if(token.substr(0, 9) == "<!DOCTYPE") {
         consume(end);
-        e.type = event_type::doctype;
-        e.value = token.substr(9, token.size() - 10);
+        e.m_type = event_type::doctype;
+        e.m_value = token.substr(9, token.size() - 10);
         return e;
     }
     if(token.substr(0, 2) == "<?") {
@@ -289,12 +289,12 @@ event xml_reader::markup_token(std::size_t end)
         if(target_end == 2)
             return fail(start, "expected a processing instruction target");
         consume(end);
-        e.name = token.substr(2, target_end - 2);
-        if(e.name == "xml")
+        e.m_name = token.substr(2, target_end - 2);
+        if(e.m_name == "xml")
             return {};
         const std::size_t data = skip_space(token, target_end, token.size() - 2);
-        e.type = event_type::processing_instruction;
-        e.value = token.substr(data, token.size() - 2 - data);
+        e.m_type = event_type::processing_instruction;
+        e.m_value = token.substr(data, token.size() - 2 - data);
         return e;
     }
     return start_tag(end);
@@ -389,18 +389,18 @@ event xml_reader::start_tag(std::size_t end)
         pos = stop + 1;
     }
     for(const auto& [index, offset] : m_decoded)
-        m_attributes[index].value = std::string_view(m_text.data() + offset, m_attributes[index].value.size());
+        m_attributes[index] = {m_attributes[index].name(), std::string_view(m_text.data() + offset, m_attributes[index].value().size())};
 
     // Duplicates: compare pairs for the usual few attributes, sort for many.
     if(m_attributes.size() <= 16) {
         for(std::size_t i = 1; i < m_attributes.size(); ++i)
             for(std::size_t j = 0; j < i; ++j)
-                if(m_attributes[i].name == m_attributes[j].name)
+                if(m_attributes[i].name() == m_attributes[j].name())
                     return fail(begin, "duplicate attribute");
     } else {
         std::vector<std::string_view> names;
         for(const auto& a : m_attributes)
-            names.push_back(a.name);
+            names.push_back(a.name());
         std::sort(names.begin(), names.end());
         if(std::adjacent_find(names.begin(), names.end()) != names.end())
             return fail(begin, "duplicate attribute");
@@ -411,16 +411,16 @@ event xml_reader::start_tag(std::size_t end)
     if(declares) {
         for(const auto& a : m_attributes) {
             std::string_view prefix;
-            if(a.name == "xmlns:")
+            if(a.name() == "xmlns:")
                 return fail(begin, "empty namespace prefix");
-            if(a.name.compare(0, 6, "xmlns:") == 0)
-                prefix = a.name.substr(6);
-            else if(a.name != "xmlns")
+            if(a.name().compare(0, 6, "xmlns:") == 0)
+                prefix = a.name().substr(6);
+            else if(a.name() != "xmlns")
                 continue;
-            binding b{m_arena.size(), prefix.size(), 0, a.value.size()};
+            binding b{m_arena.size(), prefix.size(), 0, a.value().size()};
             m_arena += prefix;
             b.uri_offset = m_arena.size();
-            m_arena += a.value;
+            m_arena += a.value();
             m_bindings.push_back(b);
         }
     }
@@ -430,9 +430,9 @@ event xml_reader::start_tag(std::size_t end)
         return fail(begin, "undeclared namespace prefix");
     if(prefixed) {
         for(const auto& a : m_attributes) {
-            const auto at = a.name.find(':');
+            const auto at = a.name().find(':');
             std::string_view ignored;
-            if(at != npos && a.name.compare(0, 6, "xmlns:") != 0 && !lookup(a.name.substr(0, at), ignored))
+            if(at != npos && a.name().compare(0, 6, "xmlns:") != 0 && !lookup(a.name().substr(0, at), ignored))
                 return fail(begin, "undeclared namespace prefix");
         }
     }
@@ -465,12 +465,12 @@ event xml_reader::open_element(std::string_view name, std::string_view uri, ns s
     }
     r.uri_offset = uri_offset;
     if(m_lenient && (space == ns::svg || space == ns::mathml)) {
-        element probe;
+        detail::tag probe;
         probe.name = name;
         probe.space = space;
         for(const auto& a : m_attributes)
-            if(a.name == "encoding")
-                probe.attributes.push_back({"encoding", std::string(a.value)});
+            if(a.name() == "encoding")
+                probe.attributes.push_back({"encoding", std::string(a.value())});
         r.html_content = detail::is_integration_point(probe);
     }
     r.begin = m_base + begin;
@@ -479,14 +479,13 @@ event xml_reader::open_element(std::string_view name, std::string_view uri, ns s
     m_has_root = true;
 
     event e;
-    e.type = event_type::start_element;
-    e.name = std::string_view(m_arena).substr(r.name_offset, r.name_size);
-    e.namespace_uri = std::string_view(m_arena).substr(r.uri_offset, r.uri_size);
-    e.space = r.space;
-    e.attributes = m_attributes.data();
-    e.attribute_count = m_attributes.size();
-    e.range.begin = r.begin;
-    e.range.inner_begin = r.inner_begin;
+    e.m_type = event_type::start_element;
+    e.m_name = std::string_view(m_arena).substr(r.name_offset, r.name_size);
+    e.m_uri = std::string_view(m_arena).substr(r.uri_offset, r.uri_size);
+    e.m_space = r.space;
+    e.m_attributes = {m_attributes.data(), m_attributes.size()};
+    e.m_range.begin = r.begin;
+    e.m_range.inner_begin = r.inner_begin;
     return e;
 }
 
@@ -507,11 +506,11 @@ event xml_reader::close_element(std::size_t inner_end, std::size_t end)
 {
     const element_record& r = m_stack.back();
     event e;
-    e.type = event_type::end_element;
-    e.name = std::string_view(m_arena).substr(r.name_offset, r.name_size);
-    e.namespace_uri = std::string_view(m_arena).substr(r.uri_offset, r.uri_size);
-    e.space = r.space;
-    e.range = {r.begin, r.inner_begin, inner_end, end};
+    e.m_type = event_type::end_element;
+    e.m_name = std::string_view(m_arena).substr(r.name_offset, r.name_size);
+    e.m_uri = std::string_view(m_arena).substr(r.uri_offset, r.uri_size);
+    e.m_space = r.space;
+    e.m_range = {r.begin, r.inner_begin, inner_end, end};
     m_pop_pending = true;  // the views above stay valid until the next call
     return e;
 }

@@ -36,14 +36,14 @@ void restore(std::string& name, const std::string_view (&table)[N])
     }
 }
 
-bool is_mathml_text(const element& e) noexcept
+bool is_mathml_text(const tag& e) noexcept
 {
     return e.space == ns::mathml && one_of(e.name, {"mi", "mo", "mn", "ms", "mtext"});
 }
 
 } // namespace
 
-bool is_integration_point(const element& e) noexcept
+bool is_integration_point(const tag& e) noexcept
 {
     if(e.space == ns::svg)
         return one_of(e.name, {"foreignObject", "desc", "title"});
@@ -59,7 +59,7 @@ bool is_integration_point(const element& e) noexcept
     return false;
 }
 
-ns child_namespace(const element* parent, std::string_view name) noexcept
+ns child_namespace(const tag* parent, std::string_view name) noexcept
 {
     const bool in_html = !parent || parent->space == ns::html || is_integration_point(*parent)
         || (parent->space == ns::mathml && parent->name == "annotation-xml" && name == "svg");
@@ -74,7 +74,7 @@ ns child_namespace(const element* parent, std::string_view name) noexcept
     return ns::html;
 }
 
-bool breaks_out(std::string_view name, const std::vector<attribute>& attributes) noexcept
+bool breaks_out(std::string_view name, const std::vector<tag::owned_attribute>& attributes) noexcept
 {
     if(name == "font") {
         for(const auto& a : attributes)
@@ -88,7 +88,7 @@ bool breaks_out(std::string_view name, const std::vector<attribute>& attributes)
                          "table", "tt", "u", "ul", "var"});
 }
 
-void fix_foreign_case(element& node)
+void fix_foreign_case(tag& node)
 {
     if(node.space == ns::svg) {
         restore(node.name, svg_tags);
