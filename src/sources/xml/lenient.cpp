@@ -4,6 +4,7 @@
 #include "common/html_rules.h"
 #include "common/namespaces.h"
 #include "common/scanner.h"
+#include "html/foreign.h"
 
 #include <set>
 #include <utility>
@@ -206,13 +207,13 @@ private:
     void guess_namespace(element& node) const
     {
         const element* parent = m_stack.empty() ? nullptr : &m_stack.back().node;
-        ns space = parent ? parent->space : node.space;
+        ns space = node.space;
         if(node.name == "svg")
             space = ns::svg;
         else if(node.name == "math")
             space = ns::mathml;
-        else if(parent && parent->space == ns::svg && detail::one_of(parent->local_name(), {"foreignObject", "desc", "title"}))
-            space = ns::html;
+        else if(parent)  // the HTML rules know every integration point, MathML's too
+            space = detail::child_namespace(parent, node.name);
         if(space == ns::other || space == ns::none)
             return;  // the declared URI, if any, is already right
         node.space = space;

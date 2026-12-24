@@ -160,3 +160,26 @@ TEST_CASE("document: the one-pass loader agrees with xml_sax")
             REQUIRE(doc.to_string(format::xml) == want.str());
     }
 }
+
+TEST_CASE("document: HTML, SVG and MathML nest the same way on every path")
+{
+    using htxml::ns;
+    const std::string markup =
+        "<svg><foreignObject><div><svg><foreignObject><div>x<br/></div></foreignObject></svg>"
+        "<math><mtext><b>y</b></mtext><annotation-xml encoding='text/html'><p>z</p></annotation-xml></math>"
+        "</div></foreignObject></svg>";
+    const auto spaces = [](const htxml::document& doc) {
+        std::string out;
+        for(const htxml::node* n = &doc.root(); n; n = n->next_in(&doc.root()))
+            if(n->type() == htxml::node_type::element)
+                out += std::string(n->name()) + ':' + std::to_string(static_cast<int>(n->space())) + ' ';
+        return out;
+    };
+    htxml::html_document page;
+    REQUIRE(page.load(markup));
+    htxml::xml_document doc;
+    REQUIRE(doc.lenient().load(markup));
+    CHECK(spaces(doc) == spaces(page));
+    CHECK(spaces(doc).find("b:1 ") != std::string::npos);
+    CHECK(spaces(doc).find("p:1 ") != std::string::npos);
+}
