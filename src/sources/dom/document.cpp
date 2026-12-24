@@ -1,8 +1,8 @@
 #include "htxml/document.h"
 
 #include "common/scanner.h"
+#include "htxml/reader.h"
 #include "dom/storage.h"
-#include "xml/lenient.h"
 
 #include <algorithm>
 #include <cstring>
@@ -271,8 +271,32 @@ parse_result document::load_xml(std::string_view input, bool copy, bool lenient,
     m_storage->input_end = input.data() + input.size();
     if(!lenient)
         return load_strict_xml(input, max_depth);
+    // The reader forgives; the builder makes nodes of what it reports.
     builder build(*this);
-    return detail::parse_lenient_xml(input, build, max_depth);
+    xml_reader reader(input);
+    reader.lenient().max_depth(max_depth);
+    element scratch;
+    while(const event e = reader.next()) {
+        switch(e.type) {
+        case event_type::start_element:
+            scratch.name = e.name;
+            scratch.space = e.space;
+            scratch.namespace_uri = e.namespace_uri;
+            scratch.attributes.clear();
+            for(auto a = e.begin_attributes(); a != e.end_attributes(); ++a)
+                scratch.attributes.push_back({std::string(a->name), std::string(a->value)});
+            build.on_start(scratch);
+            break;
+        case event_type::end_element: build.on_end(scratch, e.range); break;
+        case event_type::text: build.on_text(e.value); break;
+        case event_type::cdata: build.on_cdata(e.value); break;
+        case event_type::comment: build.on_comment(e.value); break;
+        case event_type::doctype: build.on_doctype(e.value); break;
+        case event_type::processing_instruction: build.on_instruction(e.name, e.value); break;
+        case event_type::none: break;
+        }
+    }
+    return reader.result();
 }
 
 parse_result document::load_html(std::string_view input, std::size_t max_depth)

@@ -1,20 +1,15 @@
 #include "htxml/reader.h"
 #include "htxml/sax.h"
 
-#include "xml/lenient.h"
-
 #include <vector>
 
 namespace htxml {
 
 parse_result xml_sax::parse(sax_handler& out) const
 {
-    if(m_lenient)
-        return detail::parse_lenient_xml(m_input, out, m_max_depth);
-
-    // Strict XML is the reader's work; only the elements have to be kept until they close.
+    // Parsing is the reader's work; only the elements have to be kept until they close.
     xml_reader reader(m_input);
-    reader.max_depth(m_max_depth);
+    reader.lenient(m_lenient).max_depth(m_max_depth);
     std::vector<element> open;  // slots are reused, so their strings keep their memory
     std::size_t depth = 0;
     while(const event e = reader.next()) {

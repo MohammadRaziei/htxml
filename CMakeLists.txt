@@ -32,8 +32,8 @@ add_library(htxml STATIC
     src/sources/html/foreign.cpp
     src/sources/html/sax.cpp
     src/sources/write/writer.cpp
-    src/sources/xml/lenient.cpp
     src/sources/xml/reader.cpp
+    src/sources/xml/reader_lenient.cpp
     src/sources/xml/sax.cpp
 )
 add_library(htxml::htxml ALIAS htxml)

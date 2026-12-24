@@ -2,6 +2,8 @@
 #include <nanobind/stl/string.h>
 #include <nanobind/stl/string_view.h>
 
+#include <memory>
+
 #include "htxml/htxml.h"
 
 namespace nb = nanobind;
@@ -98,6 +100,35 @@ struct py_html_sax {
     std::size_t max_depth;
 };
 
+struct py_reader {
+    nb::str markup;  ///< what an in-place reader reads
+    std::unique_ptr<htxml::xml_reader> reader;
+    bool finished;
+};
+
+/// A copy of htxml::event, whose views last only until the next one.
+struct py_event {
+    htxml::event_type type;
+    std::string name, value, namespace_uri;
+    htxml::ns space;
+    std::vector<htxml::attribute> attributes;
+    std::size_t begin, end;
+};
+
+py_event next_event(py_reader& self)
+{
+    const htxml::event e = self.reader->next();
+    if(!e) {
+        raise_on_error(self.reader->result());
+        throw nb::stop_iteration();
+    }
+    py_event out{e.type, std::string(e.name), std::string(e.value), std::string(e.namespace_uri), e.space, {},
+                 e.range.begin, e.range.end};
+    for(auto a = e.begin_attributes(); a != e.end_attributes(); ++a)
+        out.attributes.push_back({std::string(a->name), std::string(a->value)});
+    return out;
+}
+
 /// Only nodes of `doc` that are still attached may be edited through it.
 htxml::node& attached(const htxml::document& doc, htxml::node& n)
 {
@@ -178,6 +209,58 @@ NB_MODULE(htxml_py, m)
             const auto view = nb::cast<std::string_view>(self.markup);
             run(handler, [&](htxml::sax_handler& h) { return htxml::html_sax(view).max_depth(self.max_depth).parse(h); });
         }, "handler"_a, "Raises ParseError.");
+
+    nb::enum_<htxml::event_type>(m, "EventType")
+        .value("START_ELEMENT", htxml::event_type::start_element)
+        .value("END_ELEMENT", htxml::event_type::end_element)
+        .value("TEXT", htxml::event_type::text)
+        .value("CDATA", htxml::event_type::cdata)
+        .value("COMMENT", htxml::event_type::comment)
+        .value("DOCTYPE", htxml::event_type::doctype)
+        .value("PROCESSING_INSTRUCTION", htxml::event_type::processing_instruction);
+
+    nb::class_<py_event>(m, "Event")
+        .def_ro("type", &py_event::type)
+        .def_ro("name", &py_event::name)
+        .def_ro("value", &py_event::value)
+        .def_ro("namespace", &py_event::space)
+        .def_ro("namespace_uri", &py_event::namespace_uri)
+        .def_ro("begin", &py_event::begin)
+        .def_ro("end", &py_event::end, "Set on END_ELEMENT.")
+        .def_prop_ro("attributes", [](const py_event& e) {
+            nb::dict out;
+            for(const auto& a : e.attributes)
+                out[nb::str(a.name.c_str(), a.name.size())] = nb::str(a.value.c_str(), a.value.size());
+            return out;
+        });
+
+    nb::class_<py_reader>(m, "XmlReader",
+                          "Pull events from XML. Give the whole markup, or feed() it in pieces and call finish().")
+        .def("__init__", [](py_reader* self, nb::handle markup, bool lenient, std::size_t max_depth) {
+            const bool whole = !markup.is_none();
+            nb::str text = whole ? as_text(markup) : nb::str("");
+            auto reader = whole ? std::make_unique<htxml::xml_reader>(nb::cast<std::string_view>(text))
+                                : std::make_unique<htxml::xml_reader>();
+            reader->lenient(lenient).max_depth(max_depth);
+            new(self) py_reader{std::move(text), std::move(reader), whole};
+        }, "markup"_a = nb::none(), nb::kw_only(), "lenient"_a = false, "max_depth"_a = 512)
+        .def("feed", [](py_reader& self, nb::handle chunk) {
+            if(self.finished)
+                throw nb::value_error("the reader already has all of its input");
+            if(nb::isinstance<nb::bytes>(chunk)) {  // may split a character: passed on as it is
+                const auto data = nb::cast<nb::bytes>(chunk);
+                self.reader->feed({data.c_str(), data.size()});
+            } else {
+                const nb::str text = as_text(chunk);
+                self.reader->feed(nb::cast<std::string_view>(text));
+            }
+        }, "chunk"_a)
+        .def("finish", [](py_reader& self) {
+            self.finished = true;
+            self.reader->finish();
+        })
+        .def("__iter__", [](nb::handle self) { return nb::borrow(self); })
+        .def("__next__", &next_event, "Stops when more input is needed, too. Raises ParseError.");
 
     nb::enum_<htxml::node_type>(m, "NodeType")
         .value("DOCUMENT", htxml::node_type::document)

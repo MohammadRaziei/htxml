@@ -16,6 +16,8 @@ from .errors import ParseError
 from .htxml_py import (
     Document,
     Element,
+    Event,
+    EventType,
     HtmlDocument,
     HtmlSax,
     HtmlWriter,
@@ -25,6 +27,7 @@ from .htxml_py import (
     SourceRange,
     Writer,
     XmlDocument,
+    XmlReader,
     XmlSax,
     XmlWriter,
 )
@@ -32,6 +35,8 @@ from .htxml_py import (
 __all__ = [
     "Document",
     "Element",
+    "Event",
+    "EventType",
     "HtmlDocument",
     "HtmlSax",
     "HtmlWriter",
@@ -42,6 +47,7 @@ __all__ = [
     "SourceRange",
     "Writer",
     "XmlDocument",
+    "XmlReader",
     "XmlSax",
     "XmlWriter",
     "get_cmake_dir",

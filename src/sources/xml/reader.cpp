@@ -2,11 +2,13 @@
 
 #include "common/entities.h"
 #include "common/namespaces.h"
+#include "html/foreign.h"
 #include "common/scanner.h"
 #include "xml/lexer.h"
 
 #include <algorithm>
 #include <cstring>
+#include <functional>
 
 namespace htxml {
 namespace {
@@ -105,6 +107,7 @@ bool xml_reader::token_end(std::size_t& end)
         const auto amp = rest.rfind('&', cut - 1);
         if(amp != npos && cut - amp <= 40 && rest.find(';', amp) == npos)
             cut = amp;
+        cut = detail::utf8_boundary(rest.substr(0, cut));
         end = m_pos + cut;
         return cut > 0;
     }
@@ -164,9 +167,9 @@ event xml_reader::next()
         m_stack.pop_back();
         m_pop_pending = false;
     }
-    if(m_self_closing) {
-        m_self_closing = false;
-        return close_element(m_base + m_pos, m_base + m_pos);
+    if(m_closing) {
+        --m_closing;
+        return close_element(m_close_inner, m_closing ? m_close_inner : m_close_end);
     }
 
     for(;;) {
@@ -181,11 +184,34 @@ event xml_reader::next()
         if(m_pos >= m_view.size()) {
             if(!m_finished)
                 return {};
+            if(m_lenient) {
+                if(m_stack.empty())
+                    return {};
+                m_closing = m_stack.size() - 1;
+                m_close_inner = m_close_end = m_base + m_view.size();
+                return close_element(m_close_inner, m_close_end);
+            }
             if(!m_stack.empty())
                 return fail(m_pos, "unclosed element");
             if(!m_has_root)
                 return fail(m_pos, "no root element");
             return {};
+        }
+
+        if(m_lenient) {
+            event e;
+            if(!lenient_token(e)) {  // needs more input
+                if(m_view.size() - m_pos > m_max_token)
+                    return fail(m_pos, "token is too large");
+                return {};
+            }
+            if(e || !m_result)
+                return e;
+            if(m_closing) {  // an end tag
+                --m_closing;
+                return close_element(m_close_inner, m_closing ? m_close_inner : m_close_end);
+            }
+            continue;
         }
 
         std::size_t end = 0;
@@ -380,12 +406,8 @@ event xml_reader::start_tag(std::size_t end)
             return fail(begin, "duplicate attribute");
     }
 
-    element_record r{};
-    r.bindings = m_bindings.size();
-    r.arena = m_arena.size();
-    r.name_offset = m_arena.size();
-    r.name_size = name.size();
-    m_arena += name;
+    m_pending_bindings = m_bindings.size();
+    m_pending_arena = m_arena.size();
     if(declares) {
         for(const auto& a : m_attributes) {
             std::string_view prefix;
@@ -414,24 +436,51 @@ event xml_reader::start_tag(std::size_t end)
                 return fail(begin, "undeclared namespace prefix");
         }
     }
-    r.space = detail::classify(uri);
-    r.uri_size = uri.size();
-    if(uri == detail::xml_uri) {
-        r.uri_offset = m_arena.size();
-        m_arena += uri;
-    } else {
-        r.uri_offset = uri.empty() ? 0 : static_cast<std::size_t>(uri.data() - m_arena.data());
-    }
     consume(pos);
+    if(self_closing) {
+        m_closing = 1;
+        m_close_inner = m_close_end = m_base + pos;
+    }
+    return open_element(name, uri, detail::classify(uri), begin, pos);
+}
+
+/// Pushes the element whose attributes are in m_attributes. `uri` is in the arena or static.
+event xml_reader::open_element(std::string_view name, std::string_view uri, ns space, std::size_t begin, std::size_t inner)
+{
+    element_record r{};
+    r.space = space;
+    r.uri_size = uri.size();
+    const std::less<const char*> before;
+    const bool in_arena = !uri.empty() && !before(uri.data(), m_arena.data()) && before(uri.data(), m_arena.data() + m_arena.size());
+    std::size_t uri_offset = in_arena ? static_cast<std::size_t>(uri.data() - m_arena.data()) : 0;
+    // The bindings of this element are already at the end of the arena: its own size marks go below them.
+    r.bindings = m_pending_bindings;
+    r.arena = m_pending_arena;
+    r.name_offset = m_arena.size();
+    r.name_size = name.size();
+    m_arena += name;
+    if(!in_arena && !uri.empty()) {
+        uri_offset = m_arena.size();
+        m_arena += uri;
+    }
+    r.uri_offset = uri_offset;
+    if(m_lenient && (space == ns::svg || space == ns::mathml)) {
+        element probe;
+        probe.name = name;
+        probe.space = space;
+        for(const auto& a : m_attributes)
+            if(a.name == "encoding")
+                probe.attributes.push_back({"encoding", std::string(a.value)});
+        r.html_content = detail::is_integration_point(probe);
+    }
     r.begin = m_base + begin;
-    r.inner_begin = m_base + pos;
+    r.inner_begin = m_base + inner;
     m_stack.push_back(r);
     m_has_root = true;
-    m_self_closing = self_closing;
 
     event e;
     e.type = event_type::start_element;
-    e.name = name;
+    e.name = std::string_view(m_arena).substr(r.name_offset, r.name_size);
     e.namespace_uri = std::string_view(m_arena).substr(r.uri_offset, r.uri_size);
     e.space = r.space;
     e.attributes = m_attributes.data();

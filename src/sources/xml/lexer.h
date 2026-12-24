@@ -59,4 +59,18 @@ inline std::size_t skip_space(std::string_view in, std::size_t pos, std::size_t 
 
 inline bool has(std::string_view in, char c) noexcept { return !in.empty() && std::memchr(in.data(), c, in.size()); }
 
+/// The length of `in` without a UTF-8 sequence that is cut off at its end.
+inline std::size_t utf8_boundary(std::string_view in) noexcept
+{
+    std::size_t lead = in.size();
+    while(lead > 0 && in.size() - lead < 4) {
+        const auto c = static_cast<unsigned char>(in[--lead]);
+        if((c & 0xC0) == 0x80)
+            continue;
+        const std::size_t length = c >= 0xF0 ? 4 : c >= 0xE0 ? 3 : c >= 0xC0 ? 2 : 1;
+        return lead + length > in.size() ? lead : in.size();
+    }
+    return in.size();
+}
+
 } // namespace htxml::detail

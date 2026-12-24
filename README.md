@@ -54,7 +54,7 @@ A writer is a handler too: `htxml::xml_writer out; htxml::html_sax(markup).parse
 
 ## Streaming reader
 
-`xml_reader` is a pull parser for strict XML (no lenient mode yet):
+`xml_reader` is a pull parser for XML. It takes `lenient()` like the others:
 
 ```cpp
 htxml::xml_reader reader;
@@ -97,7 +97,8 @@ class Links:
 htxml.HtmlSax("<a href='x'>y</a>").parse(Links())  # or XmlSax(markup, lenient=True)
 ```
 
-A Python document is loaded once, when it is created. `xml_reader` has no Python binding yet.
+A Python document is loaded once, when it is created. `htxml.XmlReader` pulls events:
+`for event in htxml.XmlReader(markup): ...`, or `feed()` it in pieces.
 Source offsets count UTF-8 bytes. The wheel also holds the C++ SDK: `htxml.get_cmake_dir()`.
 
 ## Design
@@ -106,7 +107,7 @@ Source offsets count UTF-8 bytes. The wheel also holds the C++ SDK: `htxml.get_c
 include/htxml/   document, sax, sax_handler, reader, writer
 src/sources/
   common/        scanning, entities, namespaces
-  xml/           lexical rules, reader, sax, lenient parser
+  xml/           lexical rules, reader (strict and lenient), sax
   html/          HTML tree rules and SVG/MathML content
   dom/           tree and the one-pass strict XML loader
   write/         XML and HTML output

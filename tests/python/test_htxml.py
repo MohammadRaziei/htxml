@@ -155,3 +155,33 @@ def test_editing():
 def test_html_document():
     doc = htxml.HtmlDocument("<p>a<br><svg viewbox=x></svg>")
     assert doc.to_string() == '<p>a<br><svg viewBox="x"/></p>'
+
+
+def test_reader_whole_and_fed():
+    markup = "<a k='v'>é<br></a>"
+    T = htxml.EventType
+    whole = [(e.type, e.name, e.value) for e in htxml.XmlReader(markup, lenient=True)]
+    assert whole == [
+        (T.START_ELEMENT, "a", ""),
+        (T.TEXT, "", "é"),
+        (T.START_ELEMENT, "br", ""),
+        (T.END_ELEMENT, "br", ""),
+        (T.END_ELEMENT, "a", ""),
+    ]
+    reader = htxml.XmlReader(lenient=True)
+    fed = []
+    for byte in markup.encode():  # splits the two bytes of the accented letter
+        reader.feed(bytes([byte]))
+        fed += [(e.type, e.name, e.value) for e in reader]
+    reader.finish()
+    fed += [(e.type, e.name, e.value) for e in reader]
+    assert fed == whole
+
+
+def test_reader_errors():
+    reader = htxml.XmlReader("<a></b>")
+    assert next(reader).attributes == {}
+    with pytest.raises(htxml.ParseError):
+        next(reader)
+    with pytest.raises(ValueError):
+        reader.feed("x")

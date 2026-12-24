@@ -106,6 +106,66 @@ TEST_CASE("reader agrees with xml_sax")
     }
 }
 
+TEST_CASE("lenient reader gives the same events however the input is cut")
+{
+    const std::string seeds[] = {
+        "<?xml version='1.0'?><!DOCTYPE r [<!ENTITY x '>'>]><!--c--><r a='1&amp;2\r\n' b=x c>t&nbsp;<![CDATA[<k>]]><?pi d ?><br></r >",
+        "<svg><foreignObject><div a=\"x>y\">a < b<br></p><math><mtext><b>y</b></mtext></math><svg/></div></foreignObject><g></svg><b/>"};
+    const char* pieces[] = {"<", ">", "/", "\"", "'", "=", "&", "!", "-", "[", "]", "?", " ", "</", "<a>", "x", "<br>"};
+    std::mt19937 rng(5);
+    const auto read = [](const std::string& in, std::size_t piece) {
+        record out;
+        std::string text;
+        htxml::xml_reader whole(in), fed;
+        htxml::xml_reader& reader = piece ? fed : whole;
+        reader.lenient();
+        const auto drain = [&] {
+            while(const auto e = reader.next())
+                forward(e, out);
+        };
+        for(std::size_t at = 0; piece && at < in.size(); at += piece) {
+            fed.feed(in.substr(at, piece));
+            drain();
+        }
+        fed.finish();
+        drain();
+        REQUIRE(reader.result());
+        return out.out;
+    };
+    for(int i = 0; i < 4000; ++i) {
+        std::string in = seeds[i % 2];
+        for(int k = int(rng() % 4); k >= 0 && !in.empty(); --k) {
+            const auto at = rng() % in.size();
+            switch(rng() % 3) {
+            case 0: in.erase(at, 1 + rng() % 6); break;
+            case 1: in.insert(at, pieces[rng() % std::size(pieces)]); break;
+            default: in.resize(at); break;
+            }
+        }
+        CAPTURE(in);
+        const std::string whole = read(in, 0);
+        REQUIRE(read(in, 1) == whole);
+        REQUIRE(read(in, 7) == whole);
+    }
+}
+
+TEST_CASE("long text is not cut inside a UTF-8 character")
+{
+    htxml::xml_reader reader;
+    reader.feed("<a>x");
+    std::size_t bytes = 0;
+    for(int i = 0; i < 200000; ++i) {
+        reader.feed(std::string(1, "\xd8\xa7"[i % 2]));
+        while(const auto e = reader.next()) {
+            if(e.type != htxml::event_type::text)
+                continue;
+            REQUIRE((static_cast<unsigned char>(e.value.back()) != 0xd8));
+            bytes += e.value.size();
+        }
+    }
+    CHECK(bytes > 100000u);
+}
+
 TEST_CASE("long text arrives in pieces without breaking references")
 {
     htxml::xml_reader reader;
